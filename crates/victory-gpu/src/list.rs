@@ -317,6 +317,107 @@ fn pools() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_LIST_POOL").is_none_or(|v| v != "0"))
 }
 
+/// With [`closed_pool`]: host lists reset and closed (empty) where they are
+/// given back ([`recycle`]), for [`detach`] and [`detach_parts`], which leave
+/// each submitted title list a host list for its next reset. Without it that
+/// list is a fresh one left open (`HostList::leave_open`), and the title's
+/// reset closes and resets it on the title's own thread: `still_left_open`
+/// never finds it untouched (it compares one title call late, the reset's
+/// own; KNOWN_ISSUES AN), so neither the close nor the reset is spared.
+#[cfg(windows)]
+static CLOSED_IDLE: std::sync::Mutex<(Vec<Idle>, u64)> = std::sync::Mutex::new((Vec::new(), 0));
+
+/// The most closed lists kept, and the most upload memory they may keep (a
+/// frame submits some 200 title lists; flights land several at a time).
+/// The closed and the open pool together keep no more lists than
+/// [`IDLE_MOST`] alone did (each list is some 0.7 MB of the host's); their
+/// upload memory may come to this pool's 128 MiB more than before.
+#[cfg(windows)]
+const CLOSED_MOST: (usize, u64) = (256, 128 << 20);
+
+/// With [`closed_pool`], since the last frame line: submitted title lists
+/// given a list closed ahead, those that found the pool empty (and took the
+/// way without the key), closed lists opened again by [`fresh_list`] (a reset
+/// on the thread that records, for a cut), lists closed into the pool by
+/// [`recycle`], and those let go there for want of room for their bytes.
+#[cfg(windows)]
+static CLOSED_COUNTS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// [`CLOSED_COUNTS`], for the frame-rate line (only with [`closed_pool`]).
+#[cfg(windows)]
+pub(crate) fn closed_pool_line(frames: f64) {
+    if !closed_pool() {
+        return;
+    }
+    let [taken, missed, reopened, closed, dropped] =
+        [0, 1, 2, 3, 4].map(|i| CLOSED_COUNTS[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
+    let kept = CLOSED_IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len();
+    tracing::info!(
+        "host lists closed ahead per frame (VICTORY_LIST_CLOSED_POOL): {taken:.1} given to submitted title lists, \
+         {missed:.1} found the pool empty, {reopened:.1} opened again for a cut, {closed:.1} closed into the pool, \
+         {dropped:.2} let go for want of room; {kept} kept"
+    );
+}
+
+/// Lists in the open and the closed pool together.
+#[cfg(windows)]
+fn pooled() -> usize {
+    let open = IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len();
+    open + CLOSED_IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len()
+}
+
+/// Whether [`recycle`] keeps lists reset and closed for [`detach`]
+/// (`VICTORY_LIST_CLOSED_POOL=1`; off unless given). Their reset and close
+/// then happen where lists are given back, off the submitting thread with
+/// `VICTORY_LAND_ASIDE=1`; the title's reset of one finds it closed and
+/// resets it as it would any (NOTAS #161: the empty lists' closes were 2.5 %
+/// of the submitting thread's time).
+#[cfg(windows)]
+fn closed_pool() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = pools() && std::env::var_os("VICTORY_LIST_CLOSED_POOL").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("VICTORY_LIST_CLOSED_POOL=1: given-back host lists are closed ahead for submitted title lists");
+        }
+        on
+    })
+}
+
+/// Whether a kept pool with `len` lists and `bytes` of upload memory takes
+/// one more that keeps `add` bytes, under `most` (lists, bytes).
+fn has_room(len: usize, bytes: u64, add: u64, most: (usize, u64)) -> bool {
+    len < most.0 && bytes + add <= most.1
+}
+
+/// A list reset and closed ahead ([`closed_pool`]), if one is kept.
+#[cfg(windows)]
+fn take_closed() -> Option<crate::host::HostList> {
+    let mut closed = CLOSED_IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    let Idle(list, bytes) = closed.0.pop()?;
+    closed.1 -= bytes;
+    Some(list)
+}
+
+/// The host list a submitted title list is left with for its next reset:
+/// one reset and closed ahead ([`closed_pool`]), or else a fresh one left
+/// open for that reset (`HostList::leave_open`), as without the key.
+#[cfg(windows)]
+fn list_for_detach() -> Option<crate::host::HostList> {
+    if closed_pool() {
+        if let Some(list) = take_closed() {
+            CLOSED_COUNTS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Some(list);
+        }
+        CLOSED_COUNTS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let fresh = fresh_list()?;
+    // A new host list is open; the title's next call on its list is a
+    // reset, which finds it so (or wants it closed).
+    fresh.leave_open();
+    Some(fresh)
+}
+
 /// A host list open for recording: one that has run, as a title's list is
 /// after its reset, or a new one.
 #[cfg(windows)]
@@ -329,10 +430,20 @@ fn fresh_list() -> Option<crate::host::HostList> {
         }
         taken
     };
-    match idle {
-        Some(Idle(list, _)) => Some(list),
-        None => crate::host::host().and_then(|h| h.new_list().ok()),
+    if let Some(Idle(list, _)) = idle {
+        return Some(list);
     }
+    // With [`closed_pool`] the open pool may be empty while closed lists
+    // wait: one is opened again (a reset of a closed list) before a new one
+    // is made.
+    if closed_pool()
+        && let Some(list) = take_closed()
+    {
+        CLOSED_COUNTS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        list.reset();
+        return Some(list);
+    }
+    crate::host::host().and_then(|h| h.new_list().ok())
 }
 
 /// The host sides of lists whose submission has run (submissions are
@@ -348,7 +459,32 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
         // The descriptor slots and the upload memory its commands named.
         drop(_state);
         drop(_uploads);
-        if !ran.contains(&i) || IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0 {
+        if !ran.contains(&i) {
+            continue;
+        }
+        // With [`closed_pool`]: reset and closed here, for the next submitted
+        // title list, while that pool has room and both pools together keep
+        // no more lists than the open one alone did. (Its length is read on a
+        // line of its own: no lock is held while [`pooled`] takes both.)
+        if closed_pool() {
+            let closed_now = CLOSED_IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len();
+            if closed_now < CLOSED_MOST.0 && pooled() < IDLE_MOST.0 {
+                host.reset();
+                host.close();
+                let bytes = host.scratch_kept();
+                let mut closed = CLOSED_IDLE.lock().unwrap_or_else(|e| e.into_inner());
+                if has_room(closed.0.len(), closed.1, bytes, CLOSED_MOST) {
+                    closed.0.push(Idle(host, bytes));
+                    closed.1 += bytes;
+                    CLOSED_COUNTS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    CLOSED_COUNTS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                continue;
+            }
+        }
+        let kept = if closed_pool() { pooled() } else { IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() };
+        if kept >= IDLE_MOST.0 {
             continue;
         }
         // As the title's reset does: what the list kept for its commands
@@ -472,12 +608,9 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
             }
             continue;
         }
-        let Some(fresh) = fresh_list() else {
+        let Some(fresh) = list_for_detach() else {
             continue;
         };
-        // A new host list is open; the title's next call on its list is a
-        // reset, which finds it so (or wants it closed).
-        fresh.leave_open();
         // SAFETY: one of our lists, closed and submitted: nothing records
         // into it until the title resets it.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
@@ -546,12 +679,9 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
             order.push(i);
             continue;
         }
-        let Some(fresh) = fresh_list() else {
+        let Some(fresh) = list_for_detach() else {
             continue;
         };
-        // A new host list is open; the title's next call on its list is a
-        // reset, which finds it so (or wants it closed).
-        fresh.leave_open();
         let list = this.cast_mut().cast::<List>();
         // SAFETY: one of our lists, closed and submitted: nothing records
         // into it until the title resets it.
@@ -2516,5 +2646,19 @@ mod tests {
         for object in [buffer, list, allocator] {
             assert_eq!(release(object), 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod closed_pool_tests {
+    use super::has_room;
+
+    #[test]
+    fn a_kept_pool_takes_lists_up_to_its_count_and_bytes() {
+        let most = (3, 100);
+        assert!(has_room(0, 0, 0, most));
+        assert!(has_room(2, 60, 40, most), "exactly at the byte limit");
+        assert!(!has_room(3, 0, 0, most), "full by count");
+        assert!(!has_room(1, 60, 41, most), "over by bytes");
     }
 }

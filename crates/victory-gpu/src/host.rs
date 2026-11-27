@@ -3424,11 +3424,9 @@ pub(crate) fn settle_for_fence() {
 /// back by the helper thread ([`late_helper`], woken with `land_due`) instead of
 /// the submitting thread at the end of the submission
 /// (`VICTORY_LAND_ASIDE=1`; off unless given). With it the list resets of
-/// `crate::list::recycle`, and what `VICTORY_PRELUDE_AHEAD` does there, leave
-/// the submitting thread too: about 2% of its time went into `land` (NOTAS
-/// #161). (Our `VICTORY_LIST_CLOSED_POOL` is not here: the base's
-/// [`HostList::leave_open`] already spares the submitting thread the closes
-/// of the new lists, and the title's resets of them.)
+/// `crate::list::recycle`, and what `VICTORY_LIST_CLOSED_POOL` and
+/// `VICTORY_PRELUDE_AHEAD` do there, leave the submitting thread too: about
+/// 2% of its time went into `land` (NOTAS #161).
 pub(crate) fn land_aside() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -9450,6 +9448,7 @@ impl Meter {
         crate::shadow::back_line(frames);
         submit_split_line(frames);
         fresh_open_line(frames);
+        crate::list::closed_pool_line(frames);
         crate::heap_marks::line(frames);
         #[cfg(feature = "diagnostics")]
         split_line(frames);
