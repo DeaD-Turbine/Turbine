@@ -1258,6 +1258,9 @@ pub(crate) struct HostList {
     /// The list that runs those transitions just before this one, made
     /// when the list first has such transitions ([`lazy_prelude`]).
     prelude: OnceLock<Option<Prelude>>,
+    /// With [`prelude_ahead`]: the prelude was reset with the list and is
+    /// open, not recorded into since.
+    prelude_open: std::sync::atomic::AtomicBool,
     /// The pipelines the list binds, for reports of slow submissions.
     pipelines: std::sync::Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// What its indirect executions ran, for the report of a removed device.
@@ -2809,6 +2812,9 @@ struct Line {
     /// Something was settled away from a queue's own calls: the helper
     /// thread looks at what queues hold.
     poke: bool,
+    /// With [`land_aside`]: a submission was sent, and the helper thread
+    /// resets and gives back the landed lists ([`land`]) in its place.
+    land_due: bool,
     /// Host lists of settled flights, reset and given back outside the
     /// submission lock ([`land`]: a settle may run under a caller's own
     /// locks).
@@ -2831,6 +2837,7 @@ static LINE: Mutex<Line> = Mutex::new(Line {
     target: 0,
     settling: false,
     poke: false,
+    land_due: false,
     landed: Vec::new(),
     in_hand: Vec::new(),
     landing: Vec::new(),
@@ -3413,6 +3420,56 @@ pub(crate) fn settle_for_fence() {
     settle_now(WHY_FENCE);
 }
 
+/// Whether the landed lists of a submission sent ahead are reset and given
+/// back by the helper thread ([`late_helper`], woken with `land_due`) instead of
+/// the submitting thread at the end of the submission
+/// (`VICTORY_LAND_ASIDE=1`; off unless given). With it the list resets of
+/// `crate::list::recycle`, and what `VICTORY_PRELUDE_AHEAD` does there, leave
+/// the submitting thread too: about 2% of its time went into `land` (NOTAS
+/// #161). (Our `VICTORY_LIST_CLOSED_POOL` is not here: the base's
+/// [`HostList::leave_open`] already spares the submitting thread the closes
+/// of the new lists, and the title's resets of them.)
+pub(crate) fn land_aside() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_LAND_ASIDE").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("VICTORY_LAND_ASIDE=1: landed lists are reset and given back by the helper thread");
+        }
+        on
+    })
+}
+
+/// The helper thread ([`late_helper`]) is up and serves `land_due`.
+static LATE_HELPER_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a host list's prelude is reset together with the list
+/// ([`HostList::reset`], after its submissions ran) so that `prelude` at the
+/// next submission only records into it (`VICTORY_PRELUDE_AHEAD=1`; off
+/// unless given). The prelude's allocator and list resets were 1.6% of the
+/// submitting thread's time (NOTAS #161).
+fn prelude_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_PRELUDE_AHEAD").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("VICTORY_PRELUDE_AHEAD=1: state preludes are reset with their lists");
+        }
+        on
+    })
+}
+
+/// [`prelude_ahead`]'s two steps on a prelude's flag (open = reset ahead and
+/// not recorded into since): `HostList::reset` resets ahead only a closed
+/// prelude (a reset wants a closed list), and `prelude` resets it itself
+/// only if it was not reset ahead.
+fn prelude_reset_ahead_due(open: &std::sync::atomic::AtomicBool) -> bool {
+    !open.load(Ordering::Acquire)
+}
+fn prelude_needs_reset(open: &std::sync::atomic::AtomicBool) -> bool {
+    !open.swap(false, Ordering::AcqRel)
+}
+
 /// Resets the host lists of settled flights and keeps them for reuse, as
 /// a queue does for the lists it ran (`crate::list::recycle`).
 fn land() {
@@ -3441,27 +3498,48 @@ fn late_helper() {
         tracing::warn!("no event for the thread that settles submissions sent ahead");
         return;
     };
+    // From here on it serves `land_due` ([`land_aside`]).
+    LATE_HELPER_UP.store(true, Ordering::Release);
+    /// What woke the helper.
+    enum Woke {
+        Poked,
+        /// ([`land_aside`]) A submission was sent: only its landing.
+        Landing,
+        Card(u64),
+    }
     loop {
-        let target = {
+        let woke = {
             let mut line = line();
             loop {
                 if line.poke {
                     line.poke = false;
-                    break None;
+                    break Woke::Poked;
+                }
+                if line.land_due {
+                    line.land_due = false;
+                    break Woke::Landing;
                 }
                 // (With the relay the flights are another thread's.)
                 if !relay() && !line.line.is_empty() && !line.settling {
-                    break Some(line.target);
+                    break Woke::Card(line.target);
                 }
                 line = LINE_MOVED.wait(line).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let Some(target) = target else {
-            let mut helping = crate::timeline::span("helper: landed lists reset and given back");
-            land();
-            helping.next("helper: looking at what queues hold");
-            crate::queue::release_held(false);
-            continue;
+        let target = match woke {
+            Woke::Poked => {
+                let mut helping = crate::timeline::span("helper: landed lists reset and given back");
+                land();
+                helping.next("helper: looking at what queues hold");
+                crate::queue::release_held(false);
+                continue;
+            }
+            Woke::Landing => {
+                let _helping = crate::timeline::span("helper: landed lists reset and given back (VICTORY_LAND_ASIDE)");
+                land();
+                continue;
+            }
+            Woke::Card(target) => target,
         };
         // The card first, without the submission lock: the submitting
         // thread prepares and sends meanwhile.
@@ -4286,6 +4364,7 @@ impl Host {
                 upscale: std::sync::atomic::AtomicU64::new(0),
                 hudless: std::sync::atomic::AtomicU64::new(0),
                 left_open: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
+                prelude_open: std::sync::atomic::AtomicBool::new(false),
                 _alive: Counted::new(),
                 #[cfg(feature = "diagnostics")]
                 notes,
@@ -5404,8 +5483,17 @@ impl Host {
             LINE_MOVED.notify_one();
         }
         drop(submitted);
-        let _landing = crate::timeline::span("landed lists reset and given back");
-        land();
+        // (Only with the relay, where the helper waits for nothing but its
+        // wake-ups, and only once it runs: else the lists would wait.)
+        if land_aside() && relay() && LATE_HELPER_UP.load(Ordering::Acquire) {
+            // The helper thread resets the landed lists and gives them back
+            // ([`late_helper`]): not this thread, whose time is the frame's.
+            line().land_due = true;
+            LINE_MOVED.notify_all();
+        } else {
+            let _landing = crate::timeline::span("landed lists reset and given back");
+            land();
+        }
         AFTER_SEND.fetch_add(after.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }
 
@@ -6626,6 +6714,19 @@ impl HostList {
                 fail(format_args!("a host command list did not reset ({e})"));
             }
         }
+        // With [`prelude_ahead`]: the prelude ran with the list's
+        // submissions, all waited for; a closed one is reset here, so that
+        // `prelude` only records into it.
+        if prelude_ahead()
+            && let Some(Some((allocator, list))) = self.prelude.get()
+            && prelude_reset_ahead_due(&self.prelude_open)
+        {
+            // SAFETY: the prelude is closed and not executing.
+            match unsafe { allocator.Reset().and_then(|()| list.Reset(allocator, None)) } {
+                Ok(()) => self.prelude_open.store(true, Ordering::Release),
+                Err(e) => fail(format_args!("a host state prelude did not reset ahead ({e})")),
+            }
+        }
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::ResetNs, started.elapsed().as_nanos() as u64);
     }
@@ -7066,11 +7167,13 @@ impl HostList {
         else {
             fail(format_args!("no host list for a state prelude"));
         };
+        // Reset ahead with the list ([`prelude_ahead`]), or now.
+        let reset = prelude_needs_reset(&self.prelude_open);
         // SAFETY: the prelude is not executing (every submission is waited
         // for); the textures are live.
         let recorded = unsafe {
-            allocator.Reset().and_then(|()| {
-                list.Reset(allocator, None)?;
+            let ready = if reset { allocator.Reset().and_then(|()| list.Reset(allocator, None)) } else { Ok(()) };
+            ready.and_then(|()| {
                 if !aliasing.is_empty() {
                     list.ResourceBarrier(&aliasing);
                 }
@@ -11524,3 +11627,36 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at 
     }
 }
 
+
+#[cfg(test)]
+mod prelude_ahead_tests {
+    use super::{prelude_needs_reset, prelude_reset_ahead_due};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A prelude's life with `VICTORY_PRELUDE_AHEAD`: never reset while open
+    /// (D3D12 wants a closed list for a reset), reset by `prelude` only when
+    /// not reset ahead.
+    #[test]
+    fn a_prelude_is_reset_once_per_use_and_never_while_open() {
+        let open = AtomicBool::new(false);
+        // New: made closed; `prelude` resets it itself.
+        assert!(prelude_needs_reset(&open));
+        // The list's reset: the prelude is closed, so it is reset ahead.
+        assert!(prelude_reset_ahead_due(&open));
+        open.store(true, Ordering::Release);
+        // Another reset with no submission between: it is open, left alone.
+        assert!(!prelude_reset_ahead_due(&open));
+        // The next submission records into it without a reset.
+        assert!(!prelude_needs_reset(&open));
+        // After that one closes it, the list's next reset resets it again.
+        assert!(prelude_reset_ahead_due(&open));
+    }
+
+    #[test]
+    fn without_the_key_the_prelude_is_reset_at_each_use() {
+        let open = AtomicBool::new(false);
+        for _ in 0..3 {
+            assert!(prelude_needs_reset(&open));
+        }
+    }
+}
