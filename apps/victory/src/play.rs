@@ -597,13 +597,8 @@ fn mfg_dll() -> Option<PathBuf> {
 /// generation from there, as it would loaded by Windows in place of `winmm.dll`. It writes its
 /// own logs and settings (`RTXMFG-...`) beside the program; Backspace opens its menu.
 pub(crate) fn load_mfg() {
-    let Some(dll) = std::env::var_os("VICTORY_MFG_UNLOCKER_DLL").filter(|v| !v.is_empty()).map(PathBuf::from) else {
-        return;
-    };
-    match victory_hle::streamline::load_mod("MFG Unlocker (F1, MFG UNLOCKER)", &dll) {
-        Ok(()) => println!("MFG Unlocker loaded ({}). Backspace opens its menu.", dll.display()),
-        Err(code) => println!("MFG Unlocker did not load (Windows error {code}): running without it."),
-    }
+    // Quarentena local (V10): DLL de terceiro carregada sem checar assinatura; nunca neste build.
+    println!("MFG Unlocker: bloqueado neste build local (quarentena).");
 }
 
 /// `D3D12` beside this program: where Windows looks for Microsoft's newer
