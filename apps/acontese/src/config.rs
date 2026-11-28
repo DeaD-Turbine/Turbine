@@ -252,19 +252,19 @@ mod tests {
 
     #[test]
     fn relativo_e_absoluto() {
-        let base = Path::new(r"G:\GTA6");
-        assert!(dentro(r"g:\gta6\engine\victory.exe", base));
-        assert!(dentro(r"G:\GTA6", base));
-        assert!(dentro(r"G:/GTA6/acontese/cache", base));
-        assert!(!dentro(r"G:\GTA6x\a", base));
-        assert!(!dentro(r"E:\AconteseNvidia\cache", base));
+        let base = Path::new(r"D:\Jogos\Leonida");
+        assert!(dentro(r"d:\jogos\leonida\engine\victory.exe", base));
+        assert!(dentro(r"D:\Jogos\Leonida", base));
+        assert!(dentro(r"D:/Jogos/Leonida/acontese/cache", base));
+        assert!(!dentro(r"D:\Jogos\Leonidax\a", base));
+        assert!(!dentro(r"E:\Outra\AconteseNvidia\cache", base));
         assert!(!dentro("", base));
-        assert_eq!(relativo_a(r"G:\GTA6\engine\victory.exe", base), r"engine\victory.exe");
-        assert_eq!(relativo_a(r"G:\GTA6\", base), ".");
+        assert_eq!(relativo_a(r"D:\Jogos\Leonida\engine\victory.exe", base), r"engine\victory.exe");
+        assert_eq!(relativo_a(r"D:\Jogos\Leonida\", base), ".");
         assert_eq!(relativo_a(r"E:\outra", base), r"E:\outra");
         assert_eq!(relativo_a("", base), "");
-        assert_eq!(absoluto_de(r"engine\victory.exe", base), r"G:\GTA6\engine\victory.exe");
-        assert_eq!(absoluto_de(".", base), r"G:\GTA6");
+        assert_eq!(absoluto_de(r"engine\victory.exe", base), r"D:\Jogos\Leonida\engine\victory.exe");
+        assert_eq!(absoluto_de(".", base), r"D:\Jogos\Leonida");
         assert_eq!(absoluto_de(r"E:\outra", base), r"E:\outra");
         assert_eq!(absoluto_de("", base), "");
     }
@@ -278,7 +278,7 @@ mod tests {
         std::fs::create_dir_all(base.join("engine")).unwrap();
         std::fs::write(base.join("engine").join("victory.exe"), b"MZ").unwrap();
         let antiga = base.join("antiga.toml");
-        let outra = Launcher { game_dir: r"Z:\nao-existe".to_owned(), ..padrao_em(Path::new(r"E:\AconteseNvidia")) };
+        let outra = Launcher { game_dir: r"Z:\nao-existe".to_owned(), ..padrao_em(Path::new(r"E:\Outra\AconteseNvidia")) };
         std::fs::write(&antiga, toml::to_string(&outra).unwrap()).unwrap();
         let cfg = Launcher::carregar_em(&base, Some(&antiga));
         assert_eq!(Path::new(&cfg.game_dir), base.as_path());
