@@ -10,8 +10,10 @@ dependencies = [
  "serde_json",
  "tao",
  "toml 1.2.2+spec-1.1.0",
+ "windows",
  "windows-sys 0.61.2",
  "wry",
+ "zlib-rs",
 ]
 
 [[package]]

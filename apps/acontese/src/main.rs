@@ -1,34 +1,58 @@
 //! AconteseNvidia: o launcher do VIctory (fusão trustno1 + o pacote do VIctory Brasil). Instalação, configurações (as
 //! mesmas do menu F1 do jogo, no mesmo arquivo), DLSS e geração de quadros oficiais da NVIDIA e o jogo. A tela é
-//! HTML/CSS embutido (WebView2); o resto é Rust. `--play` abre o jogo direto, sem a tela (o reinício pelo F1 usa).
+//! HTML/CSS embutido (WebView2); o resto é Rust.
+//!
+//! Sem argumentos: a tela. `--play`: abre o jogo direto (o "SAVE AND RESTART" do F1 usa). `--nvidia-para <pasta>`:
+//! baixa os arquivos da NVIDIA para a pasta e grava o resultado em `<pasta>.resultado.txt` (teste e scripts).
 
 #![windows_subsystem = "windows"]
 
 mod config;
+mod dialog;
+mod install;
 mod launch;
+mod net;
 mod nvidia;
 mod settings;
+
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::WindowExtWindows;
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
 const UI: &str = include_str!("../ui/index.html");
 
 enum UserEvent {
+    /// Um pedido da tela.
     Ipc(String),
+    /// Andamento ou fim de uma tarefa em segundo plano (`finished` no fim).
+    Task(Value),
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
     let cfg = config::Launcher::load();
-    if std::env::args().any(|a| a == "--play") {
+    if args.iter().any(|a| a == "--play") {
         if let Err(e) = launch::play(&cfg) {
             message_box(&e);
         }
         return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--nvidia-para") {
+        let Some(dir) = args.get(i + 1) else { return };
+        let dest = PathBuf::from(dir);
+        let result = install::nvidia_download(&dest, &mut |_, _, _| {});
+        let text = match &result {
+            Ok(t) => format!("ok\r\n{t}\r\n"),
+            Err(e) => format!("erro\r\n{e}\r\n"),
+        };
+        let _ = std::fs::write(dest.with_extension("resultado.txt"), text);
+        std::process::exit(i32::from(result.is_err()));
     }
     run_ui(cfg);
 }
@@ -44,6 +68,7 @@ fn message_box(text: &str) {
 fn run_ui(mut cfg: config::Launcher) {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    let tasks = event_loop.create_proxy();
     let window = match WindowBuilder::new()
         .with_title("AconteseNvidia")
         .with_inner_size(LogicalSize::new(1280.0, 760.0))
@@ -65,33 +90,116 @@ fn run_ui(mut cfg: config::Launcher) {
         Ok(w) => w,
         Err(e) => return message_box(&format!("o WebView2 não abriu ({e}): instale o Microsoft Edge WebView2 Runtime")),
     };
+    // Uma tarefa longa por vez (download da NVIDIA ou preparo dos shaders).
+    let mut busy: Option<&'static str> = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
+        let reply = match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                *control_flow = ControlFlow::Exit;
+                None
+            }
+            Event::UserEvent(UserEvent::Task(t)) => {
+                if t["finished"].as_bool() == Some(true) {
+                    busy = None;
+                    let toast = (t["ok"].as_bool() == Some(true), t["text"].as_str().unwrap_or("").to_owned());
+                    Some(state(&cfg, Some(toast), busy))
+                } else {
+                    Some(t)
+                }
+            }
             Event::UserEvent(UserEvent::Ipc(text)) => {
                 let msg: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
                 match msg["cmd"].as_str().unwrap_or("") {
                     "drag" => drop(window.drag_window()),
                     "min" => window.set_minimized(true),
                     "close" => *control_flow = ControlFlow::Exit,
-                    cmd => {
-                        let reply = handle(cmd, &msg, &mut cfg);
-                        let _ = webview.evaluate_script(&format!("window.__acontese({reply})"));
+                    "pick_game" => {
+                        let toast = dialog::pick_folder(window.hwnd(), "Escolha a pasta do jogo (a que tem game_scarlett_master.exe)")
+                            .map(|dir| {
+                                cfg.game_dir = dir;
+                                match cfg.save() {
+                                    Ok(()) if cfg.game_exe().is_file() => (true, "Pasta do jogo salva.".to_owned()),
+                                    Ok(()) => (false, format!("Nessa pasta não há {}", cfg.game_exe().display())),
+                                    Err(e) => (false, e),
+                                }
+                            });
+                        return reply_with(&webview, state(&cfg, toast, busy));
                     }
+                    "nvidia_get" | "preload" if busy.is_some() => {
+                        return reply_with(&webview, state(&cfg, Some((false, "Espere a tarefa em andamento terminar.".to_owned())), busy));
+                    }
+                    "nvidia_get" => {
+                        busy = Some("nvidia");
+                        start_nvidia(cfg.clone(), tasks.clone());
+                    }
+                    "preload" => {
+                        busy = Some("preload");
+                        start_preload(cfg.clone(), tasks.clone());
+                    }
+                    cmd => return reply_with(&webview, handle(cmd, &msg, &mut cfg, busy)),
                 }
+                Some(state(&cfg, None, busy))
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some(r) = reply {
+            reply_with(&webview, r);
         }
     });
 }
 
+fn reply_with(webview: &wry::WebView, value: Value) {
+    let _ = webview.evaluate_script(&format!("window.__acontese({value})"));
+}
+
+/// Baixa os arquivos oficiais da NVIDIA numa thread, mandando o andamento para a tela.
+fn start_nvidia(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let result = install::nvidia_download(Path::new(&cfg.nvidia_dir), &mut |done, total, text| {
+            if last.elapsed().as_millis() >= 120 || done == total {
+                last = std::time::Instant::now();
+                let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "nvidia", "done": done, "total": total, "text": text })));
+            }
+        });
+        let (ok, text) = match result {
+            Ok(t) => (true, t),
+            Err(e) => (false, format!("Download da NVIDIA: {e}")),
+        };
+        let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "nvidia", "finished": true, "ok": ok, "text": text })));
+    });
+}
+
+/// Prepara os shaders pelo motor (`victory preload`) numa thread, mandando cada linha para a tela.
+fn start_preload(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let plan = launch::plan(&cfg);
+        let logs = Path::new(&cfg.data_dir).join("logs");
+        let _ = std::fs::create_dir_all(&logs);
+        let _ = std::fs::create_dir_all(&cfg.cache_dir);
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let result = if launch::game_running() {
+            Err("feche o jogo antes de preparar os shaders".to_owned())
+        } else {
+            install::preload(&plan.vars, Path::new(&cfg.engine), &cfg.game_dir, logs.join(format!("preload-{stamp}.log")), &mut |l| {
+                let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "preload", "text": l })));
+            })
+        };
+        let (ok, text) = match result {
+            Ok(t) => (true, format!("Shaders: {t}")),
+            Err(e) => (false, format!("Shaders: {e}")),
+        };
+        let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "preload", "finished": true, "ok": ok, "text": text })));
+    });
+}
+
 /// Um pedido da tela; a resposta é sempre o estado inteiro, com um aviso quando há.
-fn handle(cmd: &str, msg: &Value, cfg: &mut config::Launcher) -> Value {
+fn handle(cmd: &str, msg: &Value, cfg: &mut config::Launcher, busy: Option<&'static str>) -> Value {
     let toast = match cmd {
         "set" => {
             let (var, value) = (msg["var"].as_str().unwrap_or(""), msg["value"].as_str().unwrap_or(""));
-            settings::write(std::path::Path::new(&cfg.menu_file), var, value).err().map(|e| (false, e))
+            settings::write(Path::new(&cfg.menu_file), var, value).err().map(|e| (false, e))
         }
         "reset" => {
             let _ = std::fs::remove_file(&cfg.menu_file);
@@ -127,12 +235,12 @@ fn handle(cmd: &str, msg: &Value, cfg: &mut config::Launcher) -> Value {
         }
         _ => None,
     };
-    state(cfg, toast)
+    state(cfg, toast, busy)
 }
 
 /// Tudo o que a tela mostra.
-fn state(cfg: &config::Launcher, toast: Option<(bool, String)>) -> Value {
-    let lines = settings::read(std::path::Path::new(&cfg.menu_file));
+fn state(cfg: &config::Launcher, toast: Option<(bool, String)>, busy: Option<&'static str>) -> Value {
+    let lines = settings::read(Path::new(&cfg.menu_file));
     let plan = launch::plan(cfg);
     let groups: Vec<Value> = settings::GROUPS
         .iter()
@@ -149,16 +257,19 @@ fn state(cfg: &config::Launcher, toast: Option<(bool, String)>) -> Value {
         })
         .collect();
     let game = cfg.game_exe();
-    let engine = std::path::Path::new(&cfg.engine);
+    let engine = Path::new(&cfg.engine);
+    let cache_files = std::fs::read_dir(&cfg.cache_dir).map_or(0, |d| d.count());
     json!({
         "kind": "state",
         "version": env!("CARGO_PKG_VERSION"),
         "paths": cfg,
         "config_file": config::file().to_string_lossy(),
+        "busy": busy,
         "checks": {
             "game": [game.is_file(), if game.is_file() { "jogo encontrado".to_owned() } else { format!("falta {}", game.display()) }],
             "engine": [engine.is_file(), if engine.is_file() { "motor pronto".to_owned() } else { format!("falta {}", engine.display()) }],
             "nvidia": [plan.nvidia.is_ok(), match &plan.nvidia { Ok(()) => "DLSS e geração de quadros da NVIDIA (assinados)".to_owned(), Err(e) => e.clone() }],
+            "cache": [cache_files > 0, if cache_files > 0 { format!("cache de shaders com {cache_files} itens") } else { "cache de shaders vazio (prepare antes de jogar)".to_owned() }],
             "running": launch::game_running(),
         },
         "summary": plan.summary,

@@ -84,6 +84,15 @@ nav a:hover{color:var(--ink)}
 .btn{padding:10px 20px;margin:4px 8px 4px 0;background:transparent;border:1px solid var(--gold);color:var(--gold2);font:600 12px/1 var(--serif);letter-spacing:.22em;cursor:pointer}
 .btn:hover{background:rgba(242,196,109,.12)}
 .note{color:var(--dim);font-size:12px;margin-top:14px;line-height:1.6}
+.steps .st{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:14px;padding:13px 2px;border-bottom:1px solid rgba(255,255,255,.07)}
+.steps .n{font:700 15px/1 var(--serif);color:var(--gold)} .steps .k{font:600 12px/1 var(--serif);letter-spacing:.22em}
+.steps .m{color:var(--muted);font-size:12px;margin-top:4px;word-break:break-all}
+.steps .btn:disabled{opacity:.35;cursor:default}
+.task{display:none;margin:16px 0 6px} .task.on{display:block}
+.task .bar{height:6px;background:rgba(255,255,255,.08);overflow:hidden} .task .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ember),var(--gold2));box-shadow:0 0 12px var(--ember);transition:width .25s}
+.task .tt{margin-top:8px;font:12px "Cascadia Mono",Consolas,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adv{margin-top:20px} .adv summary{cursor:pointer;font:600 11px/1 var(--serif);letter-spacing:.24em;color:var(--dim);margin-bottom:14px}
+.banner{margin:-6px 0 18px;padding:12px 14px;border-left:3px solid var(--ember);background:rgba(255,138,61,.08);font-size:13px}
 footer{position:fixed;left:0;right:0;bottom:0;height:46px;display:flex;align-items:center;gap:26px;padding:0 26px;z-index:6;
   background:linear-gradient(0deg,rgba(0,0,0,.75),transparent);font-size:12px;letter-spacing:.08em;color:var(--muted)}
 footer .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle}
@@ -136,8 +145,12 @@ footer .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-r
     </div>
     <div class="panel" id="p-instalar">
       <h2>INSTALAÇÃO</h2><p class="lead">Aponte para a <b>sua</b> cópia do jogo. Nada do jogo é distribuído pelo AconteseNvidia.</p>
-      <div id="fields"></div>
-      <button class="btn" id="savepaths">SALVAR PASTAS</button><button class="btn" id="opendata">ABRIR DADOS E LOGS</button>
+      <div class="steps" id="steps"></div>
+      <div class="task" id="task"><div class="bar"><i></i></div><div class="tt"></div></div>
+      <details class="adv"><summary>PASTAS AVANÇADAS</summary>
+        <div id="fields"></div>
+        <button class="btn" id="savepaths">SALVAR PASTAS</button><button class="btn" id="opendata">ABRIR DADOS E LOGS</button>
+      </details>
       <p class="note">DLSS e geração de quadros usam os arquivos <b>oficiais</b> do NVIDIA Streamline (github.com/NVIDIA-RTX/Streamline), conferidos pela assinatura da NVIDIA a cada início. O MFG Unlocker e qualquer DLL de terceiros ficam de fora.</p>
       <p class="note" id="cfgfile"></p>
     </div>
@@ -158,7 +171,17 @@ let S = null, tab = 0, toastTimer = 0;
 const $ = (q) => document.querySelector(q);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-window.__acontese = (m) => { if (m && m.kind === 'state') { S = m; render(); if (m.toast) toast(m.toast[1], m.toast[0]); } };
+window.__acontese = (m) => {
+  if (m && m.kind === 'state') { S = m; render(); if (m.toast) toast(m.toast[1], m.toast[0]); }
+  else if (m && m.kind === 'task') showTask(m);
+};
+function showTask(m) {
+  const t = $('#task'); t.classList.add('on');
+  const pct = m.total ? Math.min(100, (100 * m.done) / m.total) : null;
+  $('#task .bar i').style.width = pct === null ? '100%' : pct.toFixed(1) + '%';
+  $('#task .bar i').style.opacity = pct === null ? '.45' : '1';
+  $('#task .tt').textContent = (pct === null ? '' : pct.toFixed(0) + '% · ') + (m.text || '');
+}
 
 function toast(text, ok) {
   const t = $('#toast'); t.textContent = text; t.className = 'on' + (ok ? '' : ' err');
@@ -172,6 +195,16 @@ function render() {
   $('#checks').innerHTML = [['Jogo', c.game], ['Motor', c.engine], ['NVIDIA', c.nvidia]]
     .map(([n, [ok, msg]]) => `<div><b class="${ok ? 'ok' : 'bad'}">${ok ? '✔' : '✖'}</b><span><b style="width:auto">${n}</b> — ${esc(msg)}</span></div>`).join('');
   $('#notes').textContent = (S.notes || []).join(' · ');
+  $('#banner') && $('#banner').remove();
+  if (!c.game[0]) $('#play').insertAdjacentHTML('beforebegin', '<div class="banner" id="banner">Primeiro passo: <b>INSTALAÇÃO › ESCOLHER PASTA</b> do jogo.</div>');
+  const busy = S.busy;
+  const step = (n, k, [ok, msg], btn) => `<div class="st"><span class="n">${n}</span><div><div class="k"><b class="${ok ? 'ok' : 'bad'}">${ok ? '✔' : '✖'}</b> ${k}</div><div class="m">${esc(msg)}</div></div>${btn || '<span></span>'}</div>`;
+  $('#steps').innerHTML =
+    step('I', 'JOGO', c.game, `<button class="btn" data-cmd="pick_game">ESCOLHER PASTA</button>`) +
+    step('II', 'MOTOR', c.engine) +
+    step('III', 'DLSS E GERAÇÃO DE QUADROS', c.nvidia, `<button class="btn" data-cmd="nvidia_get" ${busy ? 'disabled' : ''}>${c.nvidia[0] ? 'BAIXAR DE NOVO' : 'BAIXAR DA NVIDIA (≈35 MB)'}</button>`) +
+    step('IV', 'SHADERS', c.cache, `<button class="btn" data-cmd="preload" ${busy || !c.game[0] || !c.engine[0] ? 'disabled' : ''}>PREPARAR SHADERS</button>`);
+  if (!busy) $('#task').classList.remove('on');
   $('#tabs').innerHTML = S.groups.map((g, i) => `<button class="${i === tab ? 'on' : ''}" data-tab="${i}">${esc(g.name)}</button>`).join('');
   $('#rows').innerHTML = S.groups[tab].items.map((it) => {
     const cur = it.values.find((v) => v[0] === it.value) || [it.value, it.value || '—'];
@@ -208,7 +241,12 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b || !S) return;
-  if (b.dataset.tab !== undefined) { tab = +b.dataset.tab; render(); }
+  if (b.dataset.cmd) {
+    if (b.dataset.cmd === 'nvidia_get') showTask({ text: 'conectando ao GitHub da NVIDIA…' });
+    if (b.dataset.cmd === 'preload') showTask({ text: 'abrindo o motor para preparar os shaders (pode levar alguns minutos)…' });
+    send({ cmd: b.dataset.cmd });
+  }
+  else if (b.dataset.tab !== undefined) { tab = +b.dataset.tab; render(); }
   else if (b.dataset.var) {
     const it = S.groups.flatMap((g) => g.items).find((x) => x.var === b.dataset.var);
     const i = it.values.findIndex((v) => v[0] === it.value);
