@@ -1085,6 +1085,24 @@ fn before<T>(slot: usize, f: impl FnOnce() -> T) -> T {
 pub(crate) static HEAP_TEXTURE_PASSES: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
+/// Why draws were dropped (always counted): no host pipeline, another kind of pipeline, bind failed,
+/// no index buffer copy, descriptor table without free slots, memory by address without a view heap,
+/// rectangles not expanded, dispatch without a host pipeline, no pipeline set at all.
+static DROP_WHY: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+
+fn why_drop(k: usize) {
+    DROP_WHY[k].fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn drop_line(frames: f64) {
+    let v: Vec<f64> = DROP_WHY.iter().map(|a| a.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+    tracing::info!(
+        "draws dropped per frame, why: {:.1} no host pipeline ({:.1} with no pipeline set), {:.1} another kind of pipeline, {:.1} binding failed ({:.1} of them a descriptor table without free slots, {:.1} memory by address without a view heap), {:.1} no index buffer copy, {:.1} rectangles not expanded, {:.1} dispatches without a host pipeline, {:.1} indexed rectangles lost, {:.1} ray-tracing structure builder dispatches (builder off), {:.1} dispatches whose binding failed; all {:.1}",
+        v[0] + v[8], v[8], v[1], v[2], v[4], v[5], v[3], v[6], v[7], v[9], v[10], v[11],
+        v[0] + v[8] + v[1] + v[2] + v[3] + v[6] + v[7] + v[9] + v[10] + v[11]
+    );
+}
+
 /// Marks the last traced draw as not run on the host.
 #[cfg(feature = "diagnostics")]
 fn dropped(pipeline: usize) {
@@ -1775,10 +1793,12 @@ impl State {
             return false;
         }
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            why_drop(if self.pipeline == 0 { 8 } else { 0 });
             return false;
         };
         if p.compute || p.mesh != mesh {
             once!(mesh, "a draw or mesh dispatch with another kind of pipeline");
+            why_drop(1);
             return false;
         }
         if p.rects && self.topology != RECTANGLES {
@@ -1786,6 +1806,7 @@ impl State {
             once!("a rectangle pipeline drawn with another topology");
         }
         if !self.bind(list, p, false) {
+            why_drop(2);
             return false;
         }
         let l = &list.list;
@@ -1819,6 +1840,7 @@ impl State {
         if indexed {
             let v = self.index;
             let Some(shadow) = crate::shadow::find_any(v.address, u64::from(v.size)) else {
+                why_drop(3);
                 return false;
             };
             shadow.refresh(list, v.address, u64::from(v.size));
@@ -1960,6 +1982,7 @@ impl State {
             STORES.set(true);
             if made.iter().any(|m| m.1 == u32::MAX) {
                 once!("a draw whose descriptor table found no free slots is dropped");
+                why_drop(4);
                 return false;
             }
             if stage.shader.ambient.is_some() {
@@ -1981,6 +2004,7 @@ impl State {
                 };
                 let Some(ready) = self.memory_ready(list, t, compute, use_) else {
                     once!("a shader that reads title memory by address without a view heap to hold its views: the draw is dropped");
+                    why_drop(5);
                     return false;
                 };
                 Some(ready)
@@ -3710,6 +3734,7 @@ impl State {
         // The ray-tracing structure builder's stages run all or none.
         if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            why_drop(10);
             #[cfg(feature = "diagnostics")]
             {
                 crate::pipeline::note_why("a stage of the ray-tracing structure builder, which is off".to_owned());
@@ -3722,6 +3747,7 @@ impl State {
                 pipeline = format_args!("{:#x}", self.pipeline),
                 "a dispatch without a host pipeline dropped"
             );
+            why_drop(7);
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             {
@@ -3736,6 +3762,7 @@ impl State {
         }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            why_drop(11);
             // A stage of the structure builder that cannot be bound is a
             // dropped stage: the others stop too.
             if crate::pipeline::is_builder(self.pipeline as This) {
@@ -4836,6 +4863,9 @@ impl State {
         // vertices as they are; any other gets its rectangles expanded.
         let rects = self.topology == RECTANGLES && !self.completes_rects();
         let ran = ready && (!rects || self.rectangles(list, vertices, first));
+        if ready && !ran {
+            why_drop(6);
+        }
         if ran {
             // Rectangles were expanded into their own vertex buffers.
             let (count, from) = if rects {
@@ -5030,6 +5060,7 @@ impl State {
         let lost = self.topology == RECTANGLES && !self.completes_rects();
         if lost {
             once!("indexed rectangles not drawn");
+            why_drop(9);
         }
         let ran = !lost && self.prepare(list, true);
         if ran {

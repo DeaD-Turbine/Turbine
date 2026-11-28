@@ -930,7 +930,13 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
             && functions.reflex_set_options.is_some()
             && functions.pcl_set_marker.is_some();
         if have {
-            if let Some(reflex) = functions.reflex_set_options {
+            // `VICTORY_REFLEX=0`: Reflex's low latency left off (a test: with it on, the driver
+            // sleeps the thread that presents, here the submitting thread).
+            let reflex_off = std::env::var_os("VICTORY_REFLEX").is_some_and(|v| v == "0");
+            if reflex_off {
+                tracing::info!("Streamline: Reflex low latency left off (VICTORY_REFLEX=0)");
+            }
+            if let Some(reflex) = functions.reflex_set_options.filter(|_| !reflex_off) {
                 let options = abi::ReflexOptions {
                     base: abi::BaseStructure::new(abi::REFLEX_OPTIONS, 1),
                     mode: abi::REFLEX_LOW_LATENCY,

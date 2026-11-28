@@ -1911,7 +1911,7 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
 /// their room kept, the queue stops that much earlier while the world
 /// loads and gets it back as the targets are made.
 ///
-/// Once the world's targets are made (half of the reserve or more) and
+/// Once the world's targets are made ([`settled_at`]: half of the reserve, at most 768 MiB) and
 /// have not grown by 64 MiB for `VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS`
 /// (20,000; 0: kept for the run, as before), nothing is kept: at 1440p the
 /// targets level off at 2.1-2.9 GB, and the rest of the 3,072 MB (990 MB
@@ -1967,15 +1967,28 @@ fn targets_seen(last: u64, since: u64, targets: u64, now: u64) -> (u64, u64) {
 }
 
 /// What [`targets_room_kept`] keeps of `most`: what the targets do not
-/// hold yet, or nothing once they hold half of it or more and have not
+/// hold yet, or nothing once they hold [`settled_at`] or more and have not
 /// grown for `settle` ms (`still_ms`; `settle` 0: always kept).
 #[cfg(any(windows, test))]
 fn targets_kept(most: u64, targets: u64, still_ms: u64, settle: u64) -> u64 {
-    if settle > 0 && targets >= most / 2 && still_ms >= settle {
+    if settle > 0 && targets >= settled_at(most) && still_ms >= settle {
         0
     } else {
         most.saturating_sub(targets)
     }
+}
+
+/// The targets' bytes from which they count as the world's, once still:
+/// half of `most`, but no more than 768 MiB. Half alone was never reached
+/// below native 1440p: with DLSS Performance and the Series S profile the
+/// world's targets level off at about 1,170 MB, so 1,900 MB of the 3,072
+/// stayed reserved for the whole run and new textures waited with 1.6 GB of
+/// the card free (2026-11-28, RTX 4060 Ti 8 GB: 225,000 "no room" notes in
+/// one run, black and grey materials; with the reserve given up, 36). Before
+/// the world they hold some 650 MB, under it.
+#[cfg(any(windows, test))]
+fn settled_at(most: u64) -> u64 {
+    (most / 2).min(768 << 20)
 }
 
 /// What [`room`] weighs now, in MB, for the log: the card's budget, its
@@ -5224,6 +5237,11 @@ float4 lit() : SV_Target { return 1.0; }
         assert_eq!(targets_kept(most, 2083 * MIB, 5_000, 20_000), 989 * MIB);
         // Settled: nothing kept.
         assert_eq!(targets_kept(most, 2432 * MIB, 20_000, 20_000), 0);
+        // Settled below native 1440p (DLSS Performance, Series S): the
+        // world's targets hold less than half of the reserve.
+        assert_eq!(targets_kept(most, 1172 * MIB, 20_000, 20_000), 0);
+        // A small reserve still waits for half of it.
+        assert_eq!(targets_kept(1024 * MIB, 400 * MIB, 20_000, 20_000), 624 * MIB);
         // `VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS=0`: kept as before.
         assert_eq!(targets_kept(most, 2432 * MIB, 600_000, 0), 640 * MIB);
 

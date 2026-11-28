@@ -619,6 +619,7 @@ impl Work for Job {
 
     fn go(self, forced: bool) {
         let began = Instant::now();
+        let cpu0 = thread_cpu();
         let _doing = crate::timeline::span(match self {
             Job::Run(..) => "the line: a submission",
             Job::Joined(..) => "the line: submissions joined",
@@ -691,8 +692,25 @@ impl Work for Job {
         // (The mark was this submission's alone.)
         crate::heap_marks::set_mark(0);
         STATS[BUSY].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+        let cpu1 = thread_cpu();
+        CPU[0].fetch_add(cpu1.0 - cpu0.0, Relaxed);
+        CPU[1].fetch_add(cpu1.1 - cpu0.1, Relaxed);
     }
 }
+
+/// This thread's (kernel, user) time in 100 ns units.
+fn thread_cpu() -> (u64, u64) {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let z = || FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut c, mut e, mut k, mut u) = (z(), z(), z(), z());
+    unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) };
+    let v = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+    (v(k), v(u))
+}
+
+/// The serving thread's kernel and user time while it worked (100 ns).
+static CPU: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 static LANE: Lane<Job> = Lane::new();
 
@@ -945,6 +963,9 @@ pub(super) fn present(
 pub(super) fn line(frames: f64) {
     let s: Vec<f64> = STATS.iter().map(|s| s.swap(0, Relaxed) as f64).collect();
     let ms = |i: usize| s[i] / 1000.0 / frames;
+    let k = CPU[0].swap(0, Relaxed) as f64 / 10000.0 / frames;
+    let u = CPU[1].swap(0, Relaxed) as f64 / 10000.0 / frames;
+    tracing::info!("the submitting thread on the processor while it worked, per frame: {:.1} ms ({:.1} in the kernel, {:.1} its own), of {:.1} ms worked", k + u, k, u, ms(BUSY));
     tracing::info!(
         "submissions prepared by a thread of ours, per frame (VICTORY_ASYNC_SUBMIT): {:.1} in {:.1} presents, {:.1} in the line \
          when one was added (at most {:.0}); that thread worked {:.1} ms, and {:.2} ms more taking translated lists out of the \

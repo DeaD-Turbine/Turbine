@@ -260,3 +260,66 @@ used a stale size, or the trace does not tie them to their ask, is not settled b
 198 containers without a vertex, pixel, compute or mesh program, 22 wave64 programs with no
 wave32 lowering, 5 with a descriptor read only as data. Two of the 22 were created in these
 runs (`6b82bc7d22016cb5`, `a10179ab7eda0dc3`, both compute).
+
+# What was learned on the RTX 4060 Ti 8 GB (2026-11-28)
+
+One PC: Ryzen 9 5900XT (16 cores, 32 threads), RTX 4060 Ti 8 GB, Windows 11 26300,
+1440p output, DLSS Performance, Series S profile. These figures come from a release
+build with timers added for the purpose, not from a diagnostics build.
+
+## The flat 14 fps
+
+Streamline turns Reflex low latency on. The driver then sleeps the presenting thread
+inside Present, and that thread is the one that prepares submissions
+(`queue::behind`). This cost 18-22 ms a frame. With Reflex off the cap went away.
+`VICTORY_REFLEX=0` now leaves it off, as a test switch. DLSS Frame Generation needs
+Reflex: without it Streamline reports `eDLSSGStatusFailReflexNotDetectedAtRuntime`.
+Frame generation therefore needs Present off the submitting thread first.
+
+## The submitting thread in the world (Reflex off)
+
+The thread worked 55-70 ms a frame and was on the processor for about 55 of them. This
+was measured with `GetThreadTimes`, which counts in ticks; the profile puts kernel time
+at about a third. The time is spread out, with no single wall:
+
+- refreshes of host copies: 16-18 ms;
+- planning steps done on the card: 7-10 ms;
+- copies in the card's memory: 6-10 ms;
+- the title's bytes under shader writes: 4-7 ms;
+- write-watch askings: about 5 ms across all threads.
+
+Write-watch askings per frame were about 130 asked ahead (3 ms), 90 for the rest
+(0.5 ms) and 345 plain ones (1.6 ms). About 300 of the plain ones fail because their
+memory is not write-watched. Only about 400 pages a frame were found written.
+
+These were measured and ruled out as walls:
+
+- waiting for the helper threads after the caller's own share: 6.5 ms;
+- the 62 MB copy range: 2.6 ms;
+- nested `take_all`: 2 ms;
+- 4 helper threads in place of 8: no change.
+
+## Textures waiting with the card half free
+
+The texture queue weighs the card's use plus a reserve for render targets of up to
+3,072 MB. The reserve was given up only once the targets held half of it. Below native
+1440p the world's targets level off at about 1,170 MB, so 1,900 MB stayed reserved for
+the whole run. One run logged 225,000 "no room" notes, and materials were black and
+grey. With the reserve given up from 768 MiB (`resource::settled_at`), there were 36
+such notes, the black was gone, and the frame went from about 15 fps to 22-25.
+
+## Draws dropped
+
+About 1,600 draws a frame are dropped, nearly all of them dispatches of the
+ray-tracing structure builder, which is off (`VICTORY_BVH_BUILDER` unset). No ordinary
+draw is lost. This was counted per reason by `draw::drop_line`.
+
+With the builder on, the fps fell to 13-17. Interiors went black, because 50-320
+pages a frame had no copy and the ambient stand-in is off while the builder runs.
+
+## Open
+
+- Some cars render flat bright green, wheels included. This is not ray tracing and not
+  an engine colour. Not found yet.
+- The title calls device methods 0x1c8 and 0x218 more than 16,000 times a session.
+  They are not implemented, so it goes without those pipelines.

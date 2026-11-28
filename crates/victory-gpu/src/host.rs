@@ -9855,6 +9855,7 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         spans::line(frames);
         crate::shadow::back_line(frames);
+        crate::draw::drop_line(frames);
         submit_split_line(frames);
         fresh_open_line(frames);
         crate::list::closed_pool_line(frames);
