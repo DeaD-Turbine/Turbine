@@ -89,6 +89,59 @@ fn index(url: &str, total: u64) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
+/// Os arquivos de um zip inteiro em memória (métodos 0 e 8), com os nomes em `/` e o CRC32 de cada um conferido. Sem
+/// zip64 (os pacotes do launcher têm poucos MB).
+pub fn ler_zip(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let u16_em = |b: &[u8], i: usize| b.get(i..i + 2).map(|s| u16::from_le_bytes([s[0], s[1]]));
+    let u32_em = |b: &[u8], i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+    let quebrado = || "zip quebrado".to_owned();
+    let fim = zip.windows(4).rposition(|w| w == b"PK\x05\x06").ok_or("zip sem índice")?;
+    let n = u16_em(zip, fim + 10).ok_or_else(quebrado)? as usize;
+    let tamanho = u32_em(zip, fim + 12).ok_or_else(quebrado)? as usize;
+    let inicio = u32_em(zip, fim + 16).ok_or_else(quebrado)? as usize;
+    let cd = zip.get(inicio..inicio + tamanho).ok_or_else(quebrado)?;
+    let mut arquivos = Vec::new();
+    let mut p = 0usize;
+    for _ in 0..n {
+        if cd.get(p..p + 4) != Some(b"PK\x01\x02") {
+            return Err("índice do zip inesperado".to_owned());
+        }
+        let campo16 = |i: usize| u16_em(cd, p + i).ok_or_else(quebrado);
+        let campo32 = |i: usize| u32_em(cd, p + i).ok_or_else(quebrado);
+        let (metodo, crc, comprimido, tamanho) = (campo16(10)?, campo32(16)?, campo32(20)? as usize, campo32(24)? as usize);
+        let (nlen, elen, clen) = (campo16(28)? as usize, campo16(30)? as usize, campo16(32)? as usize);
+        let local = campo32(42)? as usize;
+        let nome = String::from_utf8_lossy(cd.get(p + 46..p + 46 + nlen).ok_or_else(quebrado)?).replace('\\', "/");
+        p += 46 + nlen + elen + clen;
+        if nome.ends_with('/') {
+            continue;
+        }
+        let cabecalho = zip.get(local..local + 30).ok_or_else(quebrado)?;
+        if &cabecalho[..4] != b"PK\x03\x04" {
+            return Err(format!("cabeçalho local inesperado em {nome}"));
+        }
+        let dados_em = local + 30 + u16_em(cabecalho, 26).ok_or_else(quebrado)? as usize + u16_em(cabecalho, 28).ok_or_else(quebrado)? as usize;
+        let bruto = zip.get(dados_em..dados_em + comprimido).ok_or_else(quebrado)?;
+        let dados = match metodo {
+            0 => bruto.to_vec(),
+            8 => {
+                let mut saida = vec![0u8; tamanho];
+                let (lidos, rc) = zlib_rs::decompress_slice(&mut saida, bruto, zlib_rs::InflateConfig { window_bits: -15 });
+                if rc != zlib_rs::ReturnCode::Ok || lidos.len() != tamanho {
+                    return Err(format!("{nome}: não descompactou ({rc:?})"));
+                }
+                saida
+            }
+            m => return Err(format!("{nome}: método {m} não suportado")),
+        };
+        if dados.len() != tamanho || crc32(&dados) != crc {
+            return Err(format!("{nome}: tamanho ou CRC32 não batem"));
+        }
+        arquivos.push((nome, dados));
+    }
+    Ok(arquivos)
+}
+
 /// Baixa os arquivos da NVIDIA para `dest` (a pasta das DLLs). `progress(bytes, total, texto)`.
 pub fn nvidia_download(dest: &Path, progress: &mut dyn FnMut(u64, u64, &str)) -> Result<String, String> {
     progress(0, 0, "procurando a release oficial no GitHub da NVIDIA…");
@@ -481,7 +534,72 @@ pub fn preload(
 
 #[cfg(test)]
 mod tests {
-    use super::{Preparo, bytes_a_ler, crc32, milhar, wanted};
+    use super::{Preparo, bytes_a_ler, crc32, ler_zip, milhar, wanted};
+
+    /// Um zip "guardado" (método 0) feito à mão, com o separador do Windows como o Compress-Archive do PowerShell 5.1.
+    fn zip_guardado(arquivos: &[(&str, &[u8])]) -> Vec<u8> {
+        let (mut zip, mut indice) = (Vec::new(), Vec::new());
+        for (nome, dados) in arquivos {
+            let local = zip.len() as u32;
+            let crc = crc32(dados);
+            let cabecalho = |assinatura: &[u8], central: bool| {
+                let mut c = assinatura.to_vec();
+                if central {
+                    c.extend_from_slice(&20u16.to_le_bytes());
+                }
+                c.extend_from_slice(&20u16.to_le_bytes());
+                c.extend_from_slice(&[0, 0, 0, 0]); // flags, método 0
+                c.extend_from_slice(&[0, 0, 0, 0]); // hora e data
+                c.extend_from_slice(&crc.to_le_bytes());
+                c.extend_from_slice(&(dados.len() as u32).to_le_bytes());
+                c.extend_from_slice(&(dados.len() as u32).to_le_bytes());
+                c.extend_from_slice(&(nome.len() as u16).to_le_bytes());
+                c.extend_from_slice(&0u16.to_le_bytes());
+                if central {
+                    c.extend_from_slice(&[0u8; 10]); // comentário, disco, atributos interno e externo
+                    c.extend_from_slice(&local.to_le_bytes());
+                }
+                c.extend_from_slice(nome.as_bytes());
+                c
+            };
+            zip.extend(cabecalho(b"PK\x03\x04", false));
+            zip.extend_from_slice(dados);
+            indice.extend(cabecalho(b"PK\x01\x02", true));
+        }
+        let inicio = zip.len() as u32;
+        zip.extend_from_slice(&indice);
+        zip.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+        zip.extend_from_slice(&(arquivos.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(arquivos.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(indice.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&inicio.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip
+    }
+
+    /// Um pacote de verdade (feito pelo `scripts/empacotar-acontese.ps1`): `ACONTESE_ZIP=<zip> cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn le_um_pacote_de_verdade() {
+        let caminho = std::env::var("ACONTESE_ZIP").expect("ACONTESE_ZIP=<pacote.zip>");
+        let arquivos = ler_zip(&std::fs::read(caminho).unwrap()).unwrap();
+        let nomes: Vec<&str> = arquivos.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(nomes.contains(&"AconteseNvidia.exe") && nomes.contains(&"engine/victory.exe"), "{nomes:?}");
+        for (nome, dados) in &arquivos {
+            assert_eq!(&dados[..2], b"MZ", "{nome} é um exe");
+        }
+    }
+
+    #[test]
+    fn le_o_pacote_do_launcher() {
+        let zip = zip_guardado(&[("AconteseNvidia.exe", b"launcher"), ("engine\\victory.exe", b"motor")]);
+        let arquivos = ler_zip(&zip).unwrap();
+        assert_eq!(arquivos, vec![("AconteseNvidia.exe".to_owned(), b"launcher".to_vec()), ("engine/victory.exe".to_owned(), b"motor".to_vec())]);
+        let mut estragado = zip.clone();
+        estragado[30 + "AconteseNvidia.exe".len()] ^= 1;
+        assert!(ler_zip(&estragado).is_err(), "o CRC32 pega o byte trocado");
+        assert!(ler_zip(&zip[..zip.len() - 30]).is_err());
+    }
 
     #[test]
     fn fracao_da_etapa() {

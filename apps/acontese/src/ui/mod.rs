@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, w};
 
 use crate::config::Launcher;
-use crate::{dialog, install, launch, settings};
+use crate::{atualizar, dialog, install, launch, settings};
 use gfx::Ret;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +78,17 @@ pub enum Acao {
     Preparar,
     Opcao { var: &'static str, passo: i32 },
     Restaurar,
+    ProcurarAtualizacao,
+    Atualizar,
+}
+
+/// A procura de versão nova nas Releases do GitHub.
+#[derive(Clone, Default)]
+pub struct Atualizacao {
+    pub procurando: bool,
+    pub conferido: bool,
+    pub nova: Option<atualizar::Versao>,
+    pub erro: Option<String>,
 }
 
 pub struct Alvo {
@@ -141,6 +152,9 @@ struct Comum {
     tarefa: Mutex<Option<Tarefa>>,
     avisos: Mutex<Vec<(bool, String)>>,
     atualizar: AtomicBool,
+    atualizacao: Mutex<Atualizacao>,
+    /// Depois de uma atualização: o launcher novo a abrir e a versão.
+    reiniciar: Mutex<Option<(PathBuf, String)>>,
 }
 
 fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -183,6 +197,7 @@ struct App {
     foto: Foto,
     cfg: Launcher,
     tarefa: Option<Tarefa>,
+    atualizacao: Atualizacao,
     pagina: Pagina,
     alvos: Vec<Alvo>,
     foco: usize,
@@ -222,8 +237,8 @@ fn alto16(v: isize) -> i32 {
     ((v >> 16) & 0xffff) as u16 as i16 as i32
 }
 
-/// Abre a tela; volta quando a janela fecha.
-pub fn run(cfg: Launcher) {
+/// Abre a tela; volta quando a janela fecha. `atualizado`: a versão que acabou de ser instalada (mostra o aviso).
+pub fn run(cfg: Launcher, atualizado: Option<String>) {
     // SAFETY: DPI por monitor e COM nesta thread (WIC e os diálogos de pasta usam).
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -235,8 +250,14 @@ pub fn run(cfg: Launcher) {
         tarefa: Mutex::new(None),
         avisos: Mutex::new(Vec::new()),
         atualizar: AtomicBool::new(true),
+        atualizacao: Mutex::new(Atualizacao::default()),
+        reiniciar: Mutex::new(None),
     });
+    if let Some(versao) = atualizado {
+        trava(&comum.avisos).push((true, format!("Atualizado para a versão {versao}.")));
+    }
     vigiar(comum.clone());
+    procurar_atualizacao(comum.clone());
     // SAFETY: criação da janela com a nossa função de mensagens.
     let hwnd = match unsafe { criar_janela() } {
         Ok(h) => h,
@@ -255,6 +276,7 @@ pub fn run(cfg: Launcher) {
         foto: Foto::default(),
         cfg,
         tarefa: None,
+        atualizacao: Atualizacao::default(),
         pagina: Pagina::Inicio,
         alvos: Vec::new(),
         foco: 0,
@@ -461,10 +483,10 @@ unsafe extern "system" fn janela(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             WM_CLOSE => {
                 let tarefa = com_app(|a| a.tarefa.as_ref().map(|t| t.nome)).flatten();
                 if let Some(nome) = tarefa {
-                    let texto = if nome == "preload" {
-                        "O preparo dos shaders está rodando. Fechar agora o interrompe; o que já ficou pronto fica guardado e o próximo preparo continua dali.\n\nFechar mesmo?"
-                    } else {
-                        "O download da NVIDIA está em andamento. Fechar agora o interrompe.\n\nFechar mesmo?"
+                    let texto = match nome {
+                        "preload" => "O preparo dos shaders está rodando. Fechar agora o interrompe; o que já ficou pronto fica guardado e o próximo preparo continua dali.\n\nFechar mesmo?",
+                        "atualizar" => "A atualização está em andamento. Fechar agora a interrompe (os arquivos só são trocados no fim, e voltam como estavam se algo falhar).\n\nFechar mesmo?",
+                        _ => "O download da NVIDIA está em andamento. Fechar agora o interrompe.\n\nFechar mesmo?",
                     };
                     let r = MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("AconteseNvidia"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
                     if r != IDYES {
@@ -594,6 +616,18 @@ impl App {
         self.foto = trava(&self.s.foto).clone();
         self.cfg = trava(&self.s.cfg).clone();
         self.tarefa = trava(&self.s.tarefa).clone();
+        self.atualizacao = trava(&self.s.atualizacao).clone();
+        // Atualização instalada: abre o launcher novo e fecha este.
+        let reiniciar = trava(&self.s.reiniciar).take();
+        if let Some((novo, versao)) = reiniciar {
+            match std::process::Command::new(&novo).arg("--atualizado").arg(&versao).spawn() {
+                Ok(_) => {
+                    // SAFETY: mensagem para a nossa janela.
+                    let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+                Err(e) => self.avisar(false, format!("A versão {versao} foi instalada, mas não abriu ({e}): abra o launcher de novo.")),
+            }
+        }
         let novos: Vec<(bool, String)> = trava(&self.s.avisos).drain(..).collect();
         for (ok, texto) in novos {
             self.avisar(ok, texto);
@@ -668,6 +702,7 @@ impl App {
                 foto: &self.foto,
                 cfg: &self.cfg,
                 tarefa: self.tarefa.as_ref(),
+                atualizacao: &self.atualizacao,
                 pagina: self.pagina,
                 t,
                 log: &self.log,
@@ -880,6 +915,8 @@ impl App {
                 self.s.atualizar.store(true, Ordering::Relaxed);
                 self.avisar(true, "Configurações de volta ao padrão.");
             }
+            Acao::ProcurarAtualizacao => procurar_atualizacao(self.s.clone()),
+            Acao::Atualizar => self.comecar_tarefa("atualizar"),
         }
         None
     }
@@ -937,16 +974,20 @@ impl App {
                 self.avisar(false, "Espere a tarefa em andamento terminar.");
                 return;
             }
-            let titulo = if nome == "nvidia" { "Baixando os arquivos oficiais da NVIDIA" } else { "Preparando os shaders" };
+            let titulo = match nome {
+                "nvidia" => "Baixando os arquivos oficiais da NVIDIA",
+                "atualizar" => "Atualizando o AconteseNvidia",
+                _ => "Preparando os shaders",
+            };
             *t = Some(Tarefa { nome, titulo: titulo.to_owned(), texto: "começando…".to_owned(), ..Tarefa::default() });
         }
         self.s.atualizar.store(true, Ordering::Relaxed);
         let (s, cfg) = (self.s.clone(), self.cfg.clone());
-        if nome == "nvidia" {
-            std::thread::spawn(move || tarefa_nvidia(&s, &cfg));
-        } else {
-            std::thread::spawn(move || tarefa_preparar(&s, &cfg));
-        }
+        match nome {
+            "nvidia" => std::thread::spawn(move || tarefa_nvidia(&s, &cfg)),
+            "atualizar" => std::thread::spawn(move || tarefa_atualizar(&s)),
+            _ => std::thread::spawn(move || tarefa_preparar(&s, &cfg)),
+        };
     }
 }
 
@@ -958,6 +999,52 @@ fn terminar_tarefa(s: &Comum, ok: bool, texto: String) {
     *trava(&s.tarefa) = None;
     trava(&s.avisos).push((ok, texto));
     s.atualizar.store(true, Ordering::Relaxed);
+}
+
+/// Procura versão nova nas Releases do GitHub, numa thread.
+fn procurar_atualizacao(s: Arc<Comum>) {
+    {
+        let mut a = trava(&s.atualizacao);
+        if a.procurando {
+            return;
+        }
+        a.procurando = true;
+        a.erro = None;
+    }
+    std::thread::spawn(move || {
+        let resultado = atualizar::procurar();
+        let mut a = trava(&s.atualizacao);
+        a.procurando = false;
+        a.conferido = true;
+        match resultado {
+            Ok(nova) => a.nova = nova,
+            Err(e) => a.erro = Some(e),
+        }
+    });
+}
+
+/// Baixa, confere e instala a versão nova; o tick reabre o launcher novo.
+fn tarefa_atualizar(s: &Comum) {
+    let Some(versao) = trava(&s.atualizacao).nova.clone() else {
+        terminar_tarefa(s, false, "Nenhuma versão nova para instalar.".to_owned());
+        return;
+    };
+    let inicio = Instant::now();
+    let resultado = atualizar::instalar(&versao, &mut |feito, total, texto| {
+        if let Some(t) = trava(&s.tarefa).as_mut() {
+            t.texto = texto.to_owned();
+            t.fracao = (total > 0).then(|| (feito as f32 / total as f32).min(1.0));
+            t.segundos = inicio.elapsed().as_secs();
+        }
+    });
+    match resultado {
+        Ok(novo) => {
+            // A tarefa termina antes de pedir o reinício: fechar não pergunta nada.
+            terminar_tarefa(s, true, format!("Versão {} instalada. Reabrindo…", versao.tag));
+            *trava(&s.reiniciar) = Some((novo, versao.tag));
+        }
+        Err(e) => terminar_tarefa(s, false, format!("Atualização: {e}")),
+    }
 }
 
 /// Baixa os arquivos oficiais da NVIDIA (`install::nvidia_download`).

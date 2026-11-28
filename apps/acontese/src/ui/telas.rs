@@ -2,11 +2,12 @@
 //! controle. Layout como o dos launchers de recomp: a capa do jogo ocupando a janela, o principal embaixo à direita e
 //! as abas no rodapé.
 
+use crate::atualizar;
 use crate::config::Launcher;
 use crate::settings::{self, GROUPS, Item};
 
 use super::gfx::{Alinha, Cor, Estilo, Gfx, Ret};
-use super::{Acao, Alvo, Brasa, Campo, Foto, LogView, Pagina, Tarefa};
+use super::{Acao, Alvo, Atualizacao, Brasa, Campo, Foto, LogView, Pagina, Tarefa};
 
 pub const TOPO: f32 = 46.0;
 pub const RODAPE: f32 = 58.0;
@@ -43,6 +44,7 @@ pub struct Dados<'a> {
     pub foto: &'a Foto,
     pub cfg: &'a Launcher,
     pub tarefa: Option<&'a Tarefa>,
+    pub atualizacao: &'a Atualizacao,
     pub pagina: Pagina,
     pub t: f32,
     pub log: &'a LogView,
@@ -62,6 +64,8 @@ pub struct Pintor<'a> {
 pub enum Tipo {
     Principal,
     Normal,
+    /// Uma pílula laranja: a versão nova.
+    Destaque,
     Janela,
     Fechar,
     Seta,
@@ -81,7 +85,7 @@ impl Pintor<'_> {
     pub fn botao(&mut self, r: Ret, texto: &str, tipo: Tipo, acao: Option<Acao>) {
         let g = self.g;
         let ativo = acao.is_some();
-        let focavel = matches!(tipo, Tipo::Principal | Tipo::Normal);
+        let focavel = matches!(tipo, Tipo::Principal | Tipo::Normal | Tipo::Destaque);
         let (sobre, foco) = match acao {
             Some(a) => self.alvo(r, a, focavel),
             None => (false, false),
@@ -117,6 +121,13 @@ impl Pintor<'_> {
                 g.contorno(r, 5.0, borda, 1.0);
                 let linha = Ret::new(r.x + 4.0, r.y + (r.h - 16.0) / 2.0, r.w - 8.0, 18.0);
                 g.texto(texto, Estilo::Botao, linha, Alinha::Centro, if ativo { TEXTO } else { FRACO });
+            }
+            Tipo::Destaque => {
+                let raio = r.h / 2.0;
+                g.arredondado(r, raio, if quente { LARANJA.a(0.24) } else { FUNDO.a(0.74) });
+                g.contorno(r, raio, if !ativo { LINHA } else if quente { OURO } else { LARANJA.a(0.9) }, 1.5);
+                let linha = Ret::new(r.x + 8.0, r.y + (r.h - 16.0) / 2.0, r.w - 16.0, 18.0);
+                g.texto(texto, Estilo::Botao, linha, Alinha::Centro, if ativo { OURO } else { FRACO });
             }
             Tipo::Janela | Tipo::Fechar => {
                 if sobre {
@@ -335,6 +346,21 @@ pub fn inicio(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         "Aponte a pasta da sua cópia do jogo (a que tem game_scarlett_master.exe)"
     };
     g.texto(dica, Estilo::Pequeno, Ret::new(x - 120.0, y, largura + 120.0, 18.0), Alinha::Dir, FRACO);
+
+    // Versão nova: uma pílula no alto (desenhada depois do JOGAR, que continua o primeiro do teclado).
+    if let Some(v) = &d.atualizacao.nova {
+        let atualizando = d.tarefa.is_some_and(|t| t.nome == "atualizar");
+        let (texto, acao) = if atualizando {
+            ("ATUALIZANDO…".to_owned(), None)
+        } else if atualizar::configurada() {
+            (format!("NOVA VERSÃO {} · ATUALIZAR", v.tag), d.tarefa.is_none().then_some(Acao::Atualizar))
+        } else {
+            (format!("NOVA VERSÃO {} · BAIXAR", v.tag), Some(Acao::Abrir(atualizar::pagina_das_releases())))
+        };
+        let (tw, _) = g.medir(&texto, Estilo::Botao);
+        let r = Ret::new(dir - tw - 44.0, TOPO + 12.0, tw + 44.0, 34.0);
+        p.botao(r, &texto, Tipo::Destaque, acao);
+    }
 }
 
 fn grupo(nome: &str) -> &'static [Item] {
@@ -526,27 +552,65 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     g.texto(&arquivo, Estilo::Pequeno, Ret::new(direita.x, painel.baixo() - 40.0, direita.w, 16.0), Alinha::Esq, FRACO);
 }
 
-/// ATUALIZAÇÕES.
+/// ATUALIZAÇÕES: a versão instalada, a procura nas Releases do GitHub, o botão de atualizar e o que mudou.
 pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     let g = p.g;
     let painel = Ret::new(32.0, TOPO + 10.0, w - 64.0, h - TOPO - RODAPE - 22.0);
     caixa(g, painel);
     let x = painel.x + 30.0;
-    let largura = (painel.w - 60.0).min(820.0);
+    let largura = (painel.w - 60.0).min(880.0);
     g.texto("ATUALIZAÇÕES", Estilo::Titulo, Ret::new(x - 2.0, painel.y + 18.0, 500.0, 40.0), Alinha::Esq, TEXTO);
-    let mut y = painel.y + 80.0;
+    let mut y = painel.y + 78.0;
     g.texto(&format!("Versão instalada: v{}", d.versao), Estilo::Forte, Ret::new(x, y, largura, 20.0), Alinha::Esq, OURO);
-    y += 40.0;
-    let linhas = [
-        "As atualizações vêm pelas Releases do repositório no GitHub (github.com/Rafa23xz/AconteseNvidia).",
-        "O launcher confere se há versão nova, baixa o pacote e só instala se a assinatura dele bater com a chave pública embutida no launcher. Um pacote alterado no caminho é recusado.",
-        "Em construção: por enquanto, baixe a versão nova nas Releases e troque os arquivos.",
-    ];
-    for l in linhas {
-        y += g.paragrafo(l, Estilo::Corpo, Ret::new(x, y, largura, 80.0), APAGADO) + 14.0;
+    y += 34.0;
+    let a = d.atualizacao;
+    let (cor, situacao) = if a.procurando {
+        (APAGADO, "Procurando versão nova no GitHub…".to_owned())
+    } else if let Some(v) = &a.nova {
+        (OK, if v.nome == v.tag { format!("Nova versão: {}", v.tag) } else { format!("Nova versão: {} · {}", v.tag, v.nome) })
+    } else if let Some(e) = &a.erro {
+        (ERRO, format!("Não deu para procurar: {e}"))
+    } else if a.conferido {
+        (OK, "Você está na versão mais nova.".to_owned())
+    } else {
+        (APAGADO, "Ainda não procurou.".to_owned())
+    };
+    g.texto(&situacao, Estilo::Forte, Ret::new(x, y, largura, 20.0), Alinha::Esq, cor);
+    y += 36.0;
+
+    let livre = d.tarefa.is_none();
+    let mut bx = x;
+    if a.nova.is_some() && atualizar::configurada() {
+        p.botao(Ret::new(bx, y, 230.0, 38.0), "ATUALIZAR AGORA", Tipo::Destaque, livre.then_some(Acao::Atualizar));
+        bx += 242.0;
     }
-    let url = "https://github.com/Rafa23xz/AconteseNvidia/releases".to_owned();
-    p.botao(Ret::new(x, y + 10.0, 220.0, 38.0), "ABRIR AS RELEASES", Tipo::Normal, Some(Acao::Abrir(url)));
+    p.botao(Ret::new(bx, y, 200.0, 38.0), "PROCURAR AGORA", Tipo::Normal, (livre && !a.procurando).then_some(Acao::ProcurarAtualizacao));
+    bx += 212.0;
+    p.botao(Ret::new(bx, y, 220.0, 38.0), "ABRIR AS RELEASES", Tipo::Normal, Some(Acao::Abrir(atualizar::pagina_das_releases())));
+    y += 60.0;
+
+    if let Some(t) = d.tarefa.filter(|t| t.nome == "atualizar") {
+        bloco_tarefa(g, Ret::new(x, y, largura, 100.0), t, d.t);
+        y += 100.0;
+    }
+    let pe = painel.baixo() - 92.0;
+    if let Some(v) = &a.nova
+        && !v.notas.trim().is_empty()
+    {
+        g.texto("O QUE MUDOU", Estilo::Aba, Ret::new(x, y, 300.0, 18.0), Alinha::Esq, CIANO);
+        y += 26.0;
+        let notas: String = v.notas.chars().take(1500).collect();
+        let caixa_notas = Ret::new(x, y, largura, (pe - y - 10.0).max(0.0));
+        g.recortar(caixa_notas);
+        g.paragrafo(&notas, Estilo::Corpo, caixa_notas, APAGADO);
+        g.soltar();
+    }
+    let explica = if atualizar::configurada() {
+        "As versões vêm das Releases do repositório no GitHub. O launcher baixa o pacote e só instala se a assinatura dele bater com a chave embutida aqui: um pacote alterado no caminho é recusado e nada é trocado. Depois de atualizar, ele reabre sozinho."
+    } else {
+        "Esta versão ainda não instala sozinha: quando houver versão nova, baixe nas Releases. A partir da primeira Release assinada, o botão ATUALIZAR AGORA baixa, confere a assinatura, troca os arquivos e reabre o launcher."
+    };
+    g.paragrafo(explica, Estilo::Pequeno, Ret::new(x, pe, largura, 80.0), FRACO);
 }
 
 /// LOG: os últimos logs e o fim do mais recente.

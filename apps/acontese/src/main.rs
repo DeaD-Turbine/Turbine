@@ -4,9 +4,13 @@
 //!
 //! Sem argumentos: a tela. `--play`: abre o jogo direto (o "SAVE AND RESTART" do F1 usa). `--nvidia-para <pasta>`:
 //! baixa os arquivos da NVIDIA para a pasta e grava o resultado em `<pasta>.resultado.txt` (teste e scripts).
+//! Para quem publica (`atualizar`): `--gerar-chave <pasta>` cria o par de chaves das atualizações e
+//! `--assinar <pacote.zip> <chave-privada.bin>` grava `<pacote.zip>.sig`. `--atualizado <versão>`: aberto depois de
+//! uma atualização (só mostra o aviso).
 
 #![windows_subsystem = "windows"]
 
+mod atualizar;
 mod config;
 mod dialog;
 mod install;
@@ -38,7 +42,35 @@ fn main() {
         let _ = std::fs::write(dest.with_extension("resultado.txt"), text);
         std::process::exit(i32::from(result.is_err()));
     }
-    ui::run(cfg);
+    if let Some(i) = args.iter().position(|a| a == "--gerar-chave") {
+        let Some(pasta) = args.get(i + 1) else { return };
+        match atualizar::gerar_chave(std::path::Path::new(pasta)) {
+            Ok((privada, publica)) => message_box(&format!(
+                "Chaves das atualizações criadas.\n\nPRIVADA (assina as Releases; guarde com cuidado, fora do repositório e com cópia, e nunca a mande para ninguém):\n{}\n\nPÚBLICA (vai no código do launcher):\n{}",
+                privada.display(),
+                publica.display()
+            )),
+            Err(e) => {
+                message_box(&e);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--assinar") {
+        let (Some(zip), Some(chave)) = (args.get(i + 1), args.get(i + 2)) else { std::process::exit(2) };
+        // Sem janela (o script de empacotar usa): o resultado é o .sig, ou o erro num .sig.erro.txt.
+        match atualizar::assinar_pacote(std::path::Path::new(zip), std::path::Path::new(chave)) {
+            Ok(_) => std::process::exit(0),
+            Err(e) => {
+                let _ = std::fs::write(format!("{zip}.sig.erro.txt"), e);
+                std::process::exit(1);
+            }
+        }
+    }
+    atualizar::limpar_restos();
+    let atualizado = args.iter().position(|a| a == "--atualizado").and_then(|i| args.get(i + 1)).cloned();
+    ui::run(cfg, atualizado);
 }
 
 pub(crate) fn message_box(text: &str) {
