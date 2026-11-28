@@ -297,19 +297,29 @@ pub fn inicio(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     y += 42.0;
 
     let preparando = d.tarefa.is_some_and(|t| t.nome == "preload");
-    let (rotulo, acao) = if !f.jogo.0 {
-        ("ESCOLHER O JOGO", Some(Acao::EscolherJogo))
+    let baixando_motor = d.tarefa.filter(|t| t.nome == "motor");
+    let (rotulo, acao) = if let Some(t) = baixando_motor {
+        (format!("BAIXANDO O MOTOR… {}%", (t.fracao.unwrap_or(0.0) * 100.0) as i32), None)
     } else if !f.motor.0 {
-        ("FALTA O MOTOR", Some(Acao::Aba(Pagina::Instalacao)))
+        // Sem o motor (só o launcher extraído, ou a pasta engine perdida): baixa da Release, conferido.
+        ("BAIXAR O MOTOR".to_owned(), d.tarefa.is_none().then_some(Acao::BaixarMotor))
+    } else if !f.jogo.0 {
+        ("ESCOLHER O JOGO".to_owned(), Some(Acao::EscolherJogo))
     } else if preparando {
-        ("PREPARANDO…", None)
+        ("PREPARANDO…".to_owned(), None)
     } else if f.rodando {
-        ("JOGO ABERTO", None)
+        ("JOGO ABERTO".to_owned(), None)
     } else {
-        ("JOGAR", Some(Acao::Jogar))
+        ("JOGAR".to_owned(), Some(Acao::Jogar))
     };
-    let largura_botao = if rotulo.chars().count() > 8 { 330.0 } else { 270.0 };
-    p.botao(Ret::new(dir - largura_botao, y, largura_botao, 66.0), rotulo, Tipo::Principal, acao);
+    let largura_botao = if rotulo.chars().count() > 18 {
+        420.0
+    } else if rotulo.chars().count() > 8 {
+        330.0
+    } else {
+        270.0
+    };
+    p.botao(Ret::new(dir - largura_botao, y, largura_botao, 66.0), &rotulo, Tipo::Principal, acao);
     y += 86.0;
 
     // Etiquetas da direita para a esquerda, quebrando a linha quando não cabem.
@@ -505,7 +515,13 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     );
     let passos: [(&str, &str, &(bool, String), &str, Option<Acao>); 5] = [
         ("I", "JOGO", &f.jogo, "ESCOLHER PASTA", Some(Acao::EscolherJogo)),
-        ("II", "MOTOR", &f.motor, "ESCOLHER", Some(Acao::EscolherMotor)),
+        (
+            "II",
+            "MOTOR",
+            &f.motor,
+            if f.motor.0 { "ESCOLHER" } else { "BAIXAR O MOTOR" },
+            if f.motor.0 { Some(Acao::EscolherMotor) } else { livre.then_some(Acao::BaixarMotor) },
+        ),
         (
             "III",
             "DLSS E GERAÇÃO DE QUADROS",

@@ -61,6 +61,11 @@ pub fn mais_nova(tag: &str, atual: &str) -> bool {
 
 /// A última Release do GitHub, se for mais nova que esta versão (`None`: em dia, ou nenhuma Release ainda).
 pub fn procurar() -> Result<Option<Versao>, String> {
+    Ok(ultima_release()?.filter(|v| mais_nova(&v.tag, versao_atual())))
+}
+
+/// A última Release do GitHub, qualquer que seja a versão (`None`: nenhuma Release ainda).
+fn ultima_release() -> Result<Option<Versao>, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let r = net::get(&url, None, true, &mut |_| {})?;
     match r.status {
@@ -71,9 +76,6 @@ pub fn procurar() -> Result<Option<Versao>, String> {
     }
     let v: serde_json::Value = serde_json::from_slice(&r.body).map_err(|e| format!("resposta do GitHub inesperada: {e}"))?;
     let tag = v["tag_name"].as_str().unwrap_or_default().to_owned();
-    if !mais_nova(&tag, versao_atual()) {
-        return Ok(None);
-    }
     let mut versao = Versao {
         nome: v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&tag).to_owned(),
         notas: v["body"].as_str().unwrap_or_default().to_owned(),
@@ -92,8 +94,9 @@ pub fn procurar() -> Result<Option<Versao>, String> {
     Ok(Some(versao))
 }
 
-/// Baixa, confere e troca os arquivos. `progresso(feito, total, texto)`. Volta o caminho do launcher novo, para reabrir.
-pub fn instalar(v: &Versao, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<PathBuf, String> {
+/// Baixa o pacote e a assinatura da Release `v`, confere a assinatura e volta os arquivos conhecidos do pacote (`ARQUIVOS`,
+/// com os nomes em `/`). Nada é gravado aqui. `progresso(feito, total, texto)`.
+fn baixar_conferido(v: &Versao, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<Vec<(String, Vec<u8>)>, String> {
     if !configurada() {
         return Err("esta versão ainda não confere pacotes: baixe a nova nas Releases".to_owned());
     }
@@ -120,19 +123,38 @@ pub fn instalar(v: &Versao, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result
     if !verificar(&r.body, &assinatura, &publica) {
         return Err("a assinatura do pacote não confere: nada foi instalado".to_owned());
     }
-    let pasta = config::exe_dir();
-    let novos: Vec<(PathBuf, Vec<u8>)> = install::ler_zip(&r.body)?
+    Ok(install::ler_zip(&r.body)?.into_iter().filter(|(nome, _)| ARQUIVOS.contains(&nome.as_str())).collect())
+}
+
+/// Baixa da última Release só o motor (`engine/victory.exe`), conferido pela assinatura do pacote, e o põe em `destino`
+/// (o motor que o launcher usa). Para quem extraiu só o launcher ou perdeu a pasta `engine`. Volta a versão.
+pub fn baixar_motor(destino: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<String, String> {
+    let v = ultima_release()?.ok_or("ainda não há Release no GitHub")?;
+    let motor = baixar_conferido(&v, progresso)?
         .into_iter()
-        .filter(|(nome, _)| ARQUIVOS.contains(&nome.as_str()))
-        .map(|(nome, dados)| (pasta.join(nome), dados))
-        .collect();
+        .find(|(nome, _)| nome == "engine/victory.exe")
+        .ok_or("o pacote da Release não traz o motor")?
+        .1;
+    if launch::game_running() {
+        return Err("feche o jogo antes de trocar o motor".to_owned());
+    }
+    progresso(1, 1, "pondo o motor no lugar…");
+    trocar(&[(destino.to_path_buf(), motor)])?;
+    Ok(v.tag)
+}
+
+/// Baixa, confere e troca os arquivos. `progresso(feito, total, texto)`. Volta o caminho do launcher novo, para reabrir.
+pub fn instalar(v: &Versao, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<PathBuf, String> {
+    let pasta = config::exe_dir();
+    let novos: Vec<(PathBuf, Vec<u8>)> =
+        baixar_conferido(v, progresso)?.into_iter().map(|(nome, dados)| (pasta.join(nome), dados)).collect();
     if !novos.iter().any(|(p, _)| p.ends_with("AconteseNvidia.exe")) {
         return Err("o pacote não traz o launcher".to_owned());
     }
     if novos.iter().any(|(p, _)| p.ends_with("victory.exe")) && launch::game_running() {
         return Err("feche o jogo antes de atualizar".to_owned());
     }
-    progresso(tamanho, tamanho, "trocando os arquivos…");
+    progresso(1, 1, "trocando os arquivos…");
     trocar(&novos)?;
     Ok(pasta.join("AconteseNvidia.exe"))
 }
@@ -362,6 +384,19 @@ mod cng {
 #[cfg(test)]
 mod tests {
     use super::{CHAVE_PUBLICA, assinar_pacote, cng, de_hex, gerar_chave, mais_nova, para_hex, verificar};
+
+    /// De ponta a ponta contra a Release publicada: acha a última, baixa, confere a assinatura e põe só o motor em
+    /// `ACONTESE_MOTOR_DESTINO` (o motor de verdade tem 11 MB e começa com "MZ").
+    #[test]
+    #[ignore]
+    fn baixa_o_motor_da_release() {
+        let destino = std::path::PathBuf::from(std::env::var("ACONTESE_MOTOR_DESTINO").expect("ACONTESE_MOTOR_DESTINO"));
+        let tag = super::baixar_motor(&destino, &mut |_, _, _| {}).unwrap();
+        let motor = std::fs::read(&destino).unwrap();
+        assert_eq!(&motor[..2], b"MZ");
+        assert!(motor.len() > 5_000_000, "{} bytes", motor.len());
+        println!("TAG={tag} BYTES={}", motor.len());
+    }
 
     /// A chave embutida é uma pública P-256 da CNG: "ECS1" (0x31534345), 32 bytes por coordenada, X e Y.
     #[test]

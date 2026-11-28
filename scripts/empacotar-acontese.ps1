@@ -34,15 +34,38 @@ $zip = Join-Path $Saida "AconteseNvidia-v$Versao.zip"
 $sig = "$zip.sig"
 foreach ($velho in @($zip, $sig, "$sig.erro.txt")) { if (Test-Path -LiteralPath $velho) { Remove-Item -LiteralPath $velho } }
 
-# O conteúdo do zip: o launcher na raiz e o motor em engine\.
-$temp = Join-Path ([IO.Path]::GetTempPath()) ("acontese-pacote-" + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force (Join-Path $temp 'engine') | Out-Null
+# O conteúdo do zip, com os nomes no padrão do zip (barra normal; o Compress-Archive do PowerShell 5.1 grava "\"):
+# o launcher na raiz, o motor em engine/ e um LEIA-ME. Os launchers instalados pegam só os dois exes, por esses nomes:
+# não mude a raiz do zip, ou a atualização automática das versões antigas deixa de achar os arquivos.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$leiame = @"
+AconteseNvidia v$Versao
+https://github.com/Rafa23xz/AconteseNvidia
+
+1. Extraia TUDO deste zip numa pasta sua (botão direito no zip > Extrair Tudo). Ficam:
+     AconteseNvidia.exe       o launcher
+     engine\victory.exe       o motor (fica nesta pasta engine, ao lado do launcher)
+2. Abra o AconteseNvidia.exe e vá em INSTALAÇÃO: escolha a pasta do seu jogo, baixe os arquivos
+   da NVIDIA e prepare os shaders.
+3. INÍCIO > JOGAR.
+
+Se o launcher disser que falta o motor, clique em BAIXAR O MOTOR: ele baixa das Releases do GitHub
+e confere a assinatura. As próximas versões chegam pelo botão ATUALIZAR, com o launcher e o motor.
+
+Requisitos: Windows 11, GPU NVIDIA RTX e a sua cópia do jogo (Xbox Series, versão 1.0.2.1).
+Nada do jogo vem neste pacote.
+"@ -replace "`r?`n", "`r`n"
+$arquivo = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
-    Copy-Item -LiteralPath $Launcher -Destination (Join-Path $temp 'AconteseNvidia.exe')
-    Copy-Item -LiteralPath $Motor -Destination (Join-Path $temp 'engine\victory.exe')
-    Compress-Archive -Path (Join-Path $temp '*') -DestinationPath $zip -CompressionLevel Optimal
+    $nivel = [System.IO.Compression.CompressionLevel]::Optimal
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arquivo, $Launcher, 'AconteseNvidia.exe', $nivel)
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arquivo, $Motor, 'engine/victory.exe', $nivel)
+    $escritor = New-Object System.IO.StreamWriter(($arquivo.CreateEntry('LEIA-ME.txt', $nivel).Open()), (New-Object System.Text.UTF8Encoding($true)))
+    $escritor.Write($leiame)
+    $escritor.Dispose()
 } finally {
-    Remove-Item -LiteralPath $temp -Recurse -Force
+    $arquivo.Dispose()
 }
 
 # A assinatura, pelo próprio launcher (CNG do Windows, ECDSA P-256 sobre o SHA-256 do zip).

@@ -81,6 +81,7 @@ pub enum Acao {
     ProcurarAtualizacao,
     Atualizar,
     CriarAtalhos,
+    BaixarMotor,
 }
 
 /// A procura de versão nova nas Releases do GitHub.
@@ -497,6 +498,7 @@ unsafe extern "system" fn janela(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     let texto = match nome {
                         "preload" => "O preparo dos shaders está rodando. Fechar agora o interrompe; o que já ficou pronto fica guardado e o próximo preparo continua dali.\n\nFechar mesmo?",
                         "atualizar" => "A atualização está em andamento. Fechar agora a interrompe (os arquivos só são trocados no fim, e voltam como estavam se algo falhar).\n\nFechar mesmo?",
+                        "motor" => "O motor está sendo baixado. Fechar agora interrompe o download (o motor só é posto no lugar no fim).\n\nFechar mesmo?",
                         _ => "O download da NVIDIA está em andamento. Fechar agora o interrompe.\n\nFechar mesmo?",
                     };
                     let r = MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("AconteseNvidia"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
@@ -956,6 +958,7 @@ impl App {
             }
             Acao::ProcurarAtualizacao => procurar_atualizacao(self.s.clone()),
             Acao::Atualizar => self.comecar_tarefa("atualizar"),
+            Acao::BaixarMotor => self.comecar_tarefa("motor"),
             Acao::CriarAtalhos => {
                 let exe = std::env::current_exe().unwrap_or_default();
                 let vi = self.foto.icone.as_deref().map(Path::new);
@@ -1028,6 +1031,7 @@ impl App {
             let titulo = match nome {
                 "nvidia" => "Baixando os arquivos oficiais da NVIDIA",
                 "atualizar" => "Atualizando o AconteseNvidia",
+                "motor" => "Baixando o motor do GitHub",
                 _ => "Preparando os shaders",
             };
             *t = Some(Tarefa { nome, titulo: titulo.to_owned(), texto: "começando…".to_owned(), ..Tarefa::default() });
@@ -1037,6 +1041,7 @@ impl App {
         match nome {
             "nvidia" => std::thread::spawn(move || tarefa_nvidia(&s, &cfg)),
             "atualizar" => std::thread::spawn(move || tarefa_atualizar(&s)),
+            "motor" => std::thread::spawn(move || tarefa_motor(&s, &cfg)),
             _ => std::thread::spawn(move || tarefa_preparar(&s, &cfg)),
         };
     }
@@ -1095,6 +1100,23 @@ fn tarefa_atualizar(s: &Comum) {
             *trava(&s.reiniciar) = Some((novo, versao.tag));
         }
         Err(e) => terminar_tarefa(s, false, format!("Atualização: {e}")),
+    }
+}
+
+/// Baixa o motor da última Release do GitHub, conferido pela assinatura, para onde o launcher o procura.
+fn tarefa_motor(s: &Comum, cfg: &Launcher) {
+    let inicio = Instant::now();
+    let destino = PathBuf::from(&cfg.engine);
+    let resultado = atualizar::baixar_motor(&destino, &mut |feito, total, texto| {
+        if let Some(t) = trava(&s.tarefa).as_mut() {
+            t.texto = texto.to_owned();
+            t.fracao = (total > 0).then(|| (feito as f32 / total as f32).min(1.0));
+            t.segundos = inicio.elapsed().as_secs();
+        }
+    });
+    match resultado {
+        Ok(tag) => terminar_tarefa(s, true, format!("Motor da {tag} instalado em {} (assinatura conferida).", destino.display())),
+        Err(e) => terminar_tarefa(s, false, format!("Motor: {e}")),
     }
 }
 
