@@ -11,9 +11,9 @@ use crate::{config, install, launch, net};
 /// O repositório das Releases.
 pub const REPO: &str = "Rafa23xz/AconteseNvidia";
 
-/// A chave pública que confere os pacotes (`BCRYPT_ECCPUBLIC_BLOB` da P-256, em hex). Vazia: ainda não configurada; o
-/// launcher só avisa da versão nova e manda para as Releases, sem instalar nada.
-const CHAVE_PUBLICA: &str = "";
+/// A chave pública que confere os pacotes (`BCRYPT_ECCPUBLIC_BLOB` da P-256, em hex: "ECS1", 32, X, Y), criada com
+/// `--gerar-chave` em 28/11/2026. Vazia: não configurada; o launcher só avisaria da versão nova, sem instalar nada.
+const CHAVE_PUBLICA: &str = "4543533120000000b626cb1c8e83567562622194c643db9197cceebbe640c38e55f3c927eb9971affbe3f432d67ea6fb32a988c8966624a852e165dfd2aeacdef187cb01d4edb916";
 
 /// O que um pacote pode trazer; nada fora disso é instalado.
 const ARQUIVOS: [&str; 2] = ["AconteseNvidia.exe", "engine/victory.exe"];
@@ -34,9 +34,10 @@ pub fn versao_atual() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Se este launcher tem a chave para conferir e instalar sozinho.
+/// Se este launcher tem uma chave válida para conferir e instalar sozinho (conferida uma vez pela CNG).
 pub fn configurada() -> bool {
-    !CHAVE_PUBLICA.is_empty()
+    static VALIDA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALIDA.get_or_init(|| de_hex(CHAVE_PUBLICA).is_some_and(|bloco| cng::publica_valida(&bloco)))
 }
 
 pub fn pagina_das_releases() -> String {
@@ -216,6 +217,22 @@ pub fn gerar_chave(pasta: &Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((privada, publica))
 }
 
+/// `--conferir <pacote.zip>`: confere `<pacote.zip>.sig` com a chave pública embutida neste launcher, como a
+/// atualização faria (o script de empacotar roda depois de assinar: nenhuma Release sai sem conferir).
+pub fn conferir_pacote(zip: &Path) -> Result<(), String> {
+    let publica = de_hex(CHAVE_PUBLICA).ok_or("este launcher não tem chave pública")?;
+    let dados = std::fs::read(zip).map_err(|e| format!("não deu para ler {}: {e}", zip.display()))?;
+    let mut sig = zip.as_os_str().to_owned();
+    sig.push(".sig");
+    let texto = std::fs::read_to_string(&sig).map_err(|e| format!("não deu para ler a assinatura: {e}"))?;
+    let assinatura = de_hex(texto.trim()).ok_or("assinatura em formato inesperado")?;
+    if verificar(&dados, &assinatura, &publica) {
+        Ok(())
+    } else {
+        Err("a assinatura NÃO confere com a chave pública deste launcher".to_owned())
+    }
+}
+
 /// `--assinar <pacote.zip> <chave-privada.bin>`: grava `<pacote.zip>.sig`, a assinatura em hex.
 pub fn assinar_pacote(zip: &Path, chave: &Path) -> Result<PathBuf, String> {
     let dados = std::fs::read(zip).map_err(|e| format!("não deu para ler {}: {e}", zip.display()))?;
@@ -328,6 +345,11 @@ mod cng {
         }
     }
 
+    /// Se o bloco é uma chave pública P-256 que a CNG aceita.
+    pub fn publica_valida(publica: &[u8]) -> bool {
+        importar(publica, BCRYPT_ECCPUBLIC_BLOB).is_ok()
+    }
+
     pub fn verificar(publica: &[u8], hash: &[u8; 32], assinatura: &[u8]) -> bool {
         let Ok(chave) = importar(publica, BCRYPT_ECCPUBLIC_BLOB) else { return false };
         // SAFETY: hash e assinatura lidos só nos tamanhos dados.
@@ -339,7 +361,17 @@ mod cng {
 
 #[cfg(test)]
 mod tests {
-    use super::{assinar_pacote, cng, de_hex, gerar_chave, mais_nova, para_hex, verificar};
+    use super::{CHAVE_PUBLICA, assinar_pacote, cng, de_hex, gerar_chave, mais_nova, para_hex, verificar};
+
+    /// A chave embutida é uma pública P-256 da CNG: "ECS1" (0x31534345), 32 bytes por coordenada, X e Y.
+    #[test]
+    fn chave_embutida_valida() {
+        let bloco = de_hex(CHAVE_PUBLICA).expect("CHAVE_PUBLICA em hex");
+        assert_eq!(bloco.len(), 8 + 32 + 32);
+        assert_eq!(&bloco[..8], &[0x45, 0x43, 0x53, 0x31, 0x20, 0, 0, 0]);
+        assert!(cng::publica_valida(&bloco));
+        assert!(!verificar(b"qualquer coisa", &[0u8; 64], &bloco), "assinatura falsa não passa");
+    }
 
     /// O caminho de quem publica, em arquivos: gerar as chaves, assinar um pacote e conferir com a pública salva.
     #[test]

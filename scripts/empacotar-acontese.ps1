@@ -52,9 +52,17 @@ if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $sig)) {
     throw "a assinatura falhou: $erro"
 }
 
+# Confere como a atualização vai conferir: a assinatura contra a chave pública embutida no launcher do pacote.
+$p = Start-Process -FilePath $Launcher -ArgumentList @('--conferir', "`"$zip`"") -Wait -PassThru
+if ($p.ExitCode -ne 0) {
+    $erro = if (Test-Path -LiteralPath "$sig.erro.txt") { Get-Content -Raw -LiteralPath "$sig.erro.txt" } else { "código $($p.ExitCode)" }
+    Remove-Item -LiteralPath $sig
+    throw "a assinatura não confere com a chave pública do launcher (a chave privada é de outro par?): $erro"
+}
+
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
 ''
 "Pacote da versão $Versao pronto:"
 "  $zip ($([math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)) MB, SHA-256 $hash)"
-"  $sig"
+"  $sig (conferida com a chave pública do launcher)"
 "Suba os dois numa Release com a tag v$Versao (a mais nova, não marcada como pré-lançamento)."

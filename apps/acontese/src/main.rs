@@ -5,8 +5,8 @@
 //! Sem argumentos: a tela. `--play`: abre o jogo direto (o "SAVE AND RESTART" do F1 usa). `--nvidia-para <pasta>`:
 //! baixa os arquivos da NVIDIA para a pasta e grava o resultado em `<pasta>.resultado.txt` (teste e scripts).
 //! Para quem publica (`atualizar`): `--gerar-chave <pasta>` cria o par de chaves das atualizações e
-//! `--assinar <pacote.zip> <chave-privada.bin>` grava `<pacote.zip>.sig`. `--atualizado <versão>`: aberto depois de
-//! uma atualização (só mostra o aviso).
+//! `--assinar <pacote.zip> <chave-privada.bin>` grava `<pacote.zip>.sig`; `--conferir <pacote.zip>` confere o `.sig`
+//! com a chave pública embutida. `--atualizado <versão>`: aberto depois de uma atualização (só mostra o aviso).
 
 #![windows_subsystem = "windows"]
 
@@ -62,6 +62,16 @@ fn main() {
         // Sem janela (o script de empacotar usa): o resultado é o .sig, ou o erro num .sig.erro.txt.
         match atualizar::assinar_pacote(std::path::Path::new(zip), std::path::Path::new(chave)) {
             Ok(_) => std::process::exit(0),
+            Err(e) => {
+                let _ = std::fs::write(format!("{zip}.sig.erro.txt"), e);
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--conferir") {
+        let Some(zip) = args.get(i + 1) else { std::process::exit(2) };
+        match atualizar::conferir_pacote(std::path::Path::new(zip)) {
+            Ok(()) => std::process::exit(0),
             Err(e) => {
                 let _ = std::fs::write(format!("{zip}.sig.erro.txt"), e);
                 std::process::exit(1);
