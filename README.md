@@ -1,25 +1,35 @@
 # AconteseNvidia
 
-Fork do [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) (trustno1-coder), a linhagem do
-[VIctory](https://github.com/Marvisak/VIctory) para placas NVIDIA, com:
+**Fork do [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) feito para deixar o VIctory mais fácil
+de usar, com foco em desempenho e melhorias.** O VIctory-NVIDIA, de trustno1-coder, é a linhagem do
+[VIctory](https://github.com/Marvisak/VIctory) afinada para placas NVIDIA. Este fork mantém tudo o que ele faz e
+acrescenta:
 
-- **Launcher AconteseNvidia** (`apps/acontese`): um executável que faz a instalação, as configurações (as mesmas do
-  menu F1 do jogo, no mesmo arquivo), o DLSS e a geração de quadros oficiais da NVIDIA, o preparo dos shaders e abre o
-  jogo. Interface própria em WebView2.
-- **Pacote da thread de envio do VIctory Brasil**, atrás de chaves que o motor deixa desligadas e o launcher liga:
-  `VICTORY_LAND_ASIDE` (reset e devolução das listas na thread auxiliar), `VICTORY_PRELUDE_AHEAD` (prelúdio resetado
-  junto da lista) e `VICTORY_LIST_CLOSED_POOL` (listas fechadas antes, fora da thread de envio).
-- **Downloads só oficiais**: os arquivos de DLSS e geração de quadros vêm do repositório oficial da NVIDIA
-  ([NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline), v2.14.16) e só são usados com a assinatura
-  digital da NVIDIA conferida. O MFG Unlocker e os downloaders do `victory play` ficam desligados neste fork.
+- **Um launcher de verdade** (`apps/acontese`, `AconteseNvidia.exe`): um app nativo do Windows que instala, configura e
+  abre o jogo. Ele faz o seguinte:
+  - escolhe a pasta do jogo;
+  - baixa os arquivos oficiais do DLSS e da geração de quadros direto da NVIDIA;
+  - prepara os shaders com barra de progresso;
+  - guarda as mesmas configurações do menu F1 do jogo, no mesmo arquivo.
 
-> **Nada do jogo é distribuído aqui.** Você precisa da **sua** cópia do jogo (Xbox Series, versão 1.0.2.1).
+  A capa é a arte da **sua** cópia do jogo, lida da pasta dela.
+- **Desempenho**: o pacote da thread de envio do VIctory Brasil, atrás de chaves que o motor deixa desligadas e o
+  launcher liga. São elas:
+  - `VICTORY_LAND_ASIDE`: reset e devolução das listas na thread auxiliar;
+  - `VICTORY_PRELUDE_AHEAD`: prelúdio resetado junto da lista;
+  - `VICTORY_LIST_CLOSED_POOL`: listas fechadas antes, fora da thread de envio.
+- **Segurança**: só arquivos oficiais, do repositório da NVIDIA
+  ([NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline), v2.14.16), usados só com a assinatura digital da
+  NVIDIA conferida. O MFG Unlocker e os downloaders do `victory play` ficam desligados.
+
+> **Nada do jogo é distribuído aqui** ([docs/asset-policy.md](docs/asset-policy.md)). Você precisa da **sua** cópia do
+> jogo (Xbox Series, versão 1.0.2.1).
 
 ## Requisitos
 
-- Windows 10 ou 11, 64 bits.
-- GPU NVIDIA. DLSS: RTX. Geração de quadros: 2x numa RTX 40; mais de 2x só numa RTX 50.
-- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (já vem no Windows 11).
+- Windows 11, 64 bits.
+- GPU NVIDIA RTX. Geração de quadros: 2x numa RTX 40; mais de 2x só numa RTX 50 (o motor usa o máximo que a placa
+  aceita).
 
 ## Compilar
 
@@ -33,31 +43,58 @@ Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe
 
 ## Usar
 
-1. Crie uma pasta, ponha o `AconteseNvidia.exe` nela e o `victory.exe` em `engine\` dentro dela.
-2. Abra o **AconteseNvidia** → **INSTALAÇÃO**:
+1. Numa pasta, ponha o `AconteseNvidia.exe` e, dentro dela, o `victory.exe` em `engine\`.
+2. Abra o **AconteseNvidia** e vá em **INSTALAÇÃO**:
    - **ESCOLHER PASTA**: a pasta do seu jogo (a que tem `game_scarlett_master.exe`);
    - **BAIXAR DA NVIDIA**: ~35 MB do repositório oficial (só os arquivos usados), conferidos pela assinatura;
-   - **PREPARAR SHADERS**: traduz os shaders e monta as pipelines antes de jogar (alguns minutos, uma vez por versão).
-3. **JOGAR** → **INICIAR**.
+   - **PREPARAR SHADERS**: traduz os shaders antes de jogar (alguns minutos, uma vez por versão), com a porcentagem e o
+     tempo que falta.
+3. **INÍCIO** → **JOGAR**.
 
-No jogo, **F1** abre as mesmas configurações do launcher; **SAVE AND RESTART NOW** reabre o jogo pelo launcher.
-**F3** mostra o painel de números.
+- **No jogo**: **F1** abre as mesmas configurações do launcher; **SAVE AND RESTART NOW** reabre o jogo pelo launcher;
+  **F3** mostra o painel de números.
+- **No launcher**: mouse, teclado (setas, Enter, Esc) ou controle de Xbox (direcional, A, B, LB/RB).
+- **Arquivos**:
+  - configuração do launcher: `%LOCALAPPDATA%\AconteseNvidia\launcher.toml`;
+  - saves e logs: `data\` ao lado do launcher (um log por partida e por preparo, em `data\logs\`);
+  - cache de shaders: `cache\`.
 
-- Configuração do launcher: `%LOCALAPPDATA%\AconteseNvidia\launcher.toml`.
-- Saves e logs: `data\` ao lado do launcher (um log por partida em `data\logs\`).
-- Cache de shaders: `cache\`.
+## Atualizações
 
-## Licença e créditos
+Pelas [Releases](https://github.com/Rafa23xz/AconteseNvidia/releases) deste repositório no GitHub: o launcher confere a versão nova, baixa o pacote e só
+instala se a assinatura do pacote bater com a chave pública embutida nele. Ainda em construção.
 
-GPL-3.0-or-later ([LICENSE](LICENSE)), como o VIctory e o VIctory-NVIDIA. O carregador traz código portado do
-[XCL](https://github.com/ivall/xcl) (GPL-2.0-only), declarado no cabeçalho de `crates/victory-loader/src/console_insn.rs`
-e `console_insn_decode.rs`.
+## Créditos
 
-Créditos: o VIctory e seus contribuidores; AvatarManz (VIctory-7900XTX); codec-d (cool_fox); readmet3xt-lab (foxhound);
-trustno1-coder (VIctory-NVIDIA); Belobug; e o VIctory Brasil. O NVIDIA Streamline é da NVIDIA, sob as licenças dela, e é
-baixado direto do repositório oficial.
+Este fork é feito do trabalho de muita gente; o histórico do Git está inteiro.
+
+- **[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**, de trustno1-coder: a base deste fork, com o
+  DLSS, a geração de quadros, o menu F1, o painel F3 e tudo o que o README dele conta
+  ([docs/README-VIctory-NVIDIA.md](docs/README-VIctory-NVIDIA.md)). Por ele vêm:
+  - **[foxhound](https://github.com/readmet3xt-lab/foxhound)**, de readmet3xt-lab: a base do VIctory-NVIDIA desde
+    2026-11-26 ([docs/README-foxhound.md](docs/README-foxhound.md));
+  - **[VIctory](https://github.com/Marvisak/VIctory)**, de Marvisak e contribuidores: o carregador, os serviços do
+    runtime, o back end Direct3D 12 e o recompilador de shaders;
+  - **[fxceless/victory-fork](https://github.com/fxceless/victory-fork)**
+    ([docs/README-fxceless.md](docs/README-fxceless.md)),
+    **[avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX)**,
+    **[codec-d/cool_fox](https://github.com/codec-d/cool_fox)**, **[DexNom/VIctory](https://github.com/DexNom/VIctory)**,
+    **[Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)** e os outros que o README do
+    foxhound cita;
+  - Leonida, Kelvaroq, Neptune e o [XCL](https://github.com/ivall/xcl), de ivall: projetos que o VIctory-NVIDIA
+    comparou e dos quais trouxe o que aprendeu. O carregador traz código portado do XCL (ver Licença);
+  - quem mandou pull requests ao VIctory-NVIDIA: esse trabalho está no histórico.
+- **VIctory Brasil**: o launcher AconteseNvidia e o pacote da thread de envio.
+- O NVIDIA Streamline, o DLSS e o Reflex são da NVIDIA, sob as licenças dela, e são baixados direto do repositório
+  oficial.
+- Boa parte do código, aqui e no VIctory-NVIDIA, foi escrita com [Claude Code](https://claude.com/claude-code).
+
+## Licença
+
+GPL-3.0-or-later ([LICENSE](LICENSE)), como o VIctory, o foxhound e o VIctory-NVIDIA. O único arquivo fora dessa
+licença está indicado em [docs/asset-policy.md](docs/asset-policy.md). O carregador traz código portado do
+[XCL](https://github.com/ivall/xcl) (GPL-2.0-only), declarado no cabeçalho de
+`crates/victory-loader/src/console_insn.rs` e `console_insn_decode.rs`.
 
 O AconteseNvidia não é afiliado à Rockstar Games, à Take-Two, à Microsoft nem à NVIDIA. Todas as marcas pertencem aos
 seus donos.
-
-O README original do VIctory-NVIDIA está em [`docs/README-VIctory-NVIDIA.md`](docs/README-VIctory-NVIDIA.md).
