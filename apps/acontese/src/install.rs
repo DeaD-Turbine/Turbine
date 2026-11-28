@@ -585,7 +585,7 @@ mod tests {
         let arquivos = ler_zip(&std::fs::read(caminho).unwrap()).unwrap();
         let nomes: Vec<&str> = arquivos.iter().map(|(n, _)| n.as_str()).collect();
         assert!(nomes.contains(&"AconteseNvidia.exe") && nomes.contains(&"engine/victory.exe"), "{nomes:?}");
-        for (nome, dados) in &arquivos {
+        for (nome, dados) in arquivos.iter().filter(|(n, _)| n.ends_with(".exe")) {
             assert_eq!(&dados[..2], b"MZ", "{nome} é um exe");
         }
     }
