@@ -48,6 +48,11 @@ pub fn file() -> PathBuf {
     base.join("AconteseNvidia").join("launcher.toml")
 }
 
+/// Os dados do WebView2 (o cache da tela), fora da pasta do launcher: `%LOCALAPPDATA%\AconteseNvidia\WebView2`.
+pub fn webview_dir() -> PathBuf {
+    file().with_file_name("WebView2")
+}
+
 impl Launcher {
     pub fn load() -> Self {
         std::fs::read_to_string(file()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()

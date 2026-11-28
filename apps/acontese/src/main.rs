@@ -79,7 +79,9 @@ fn run_ui(mut cfg: config::Launcher) {
         Ok(w) => w,
         Err(e) => return message_box(&format!("a janela não abriu: {e}")),
     };
-    let webview = match WebViewBuilder::new()
+    // Os dados do WebView2 ficam no %LOCALAPPDATA%, não numa pasta ao lado do exe.
+    let mut web_context = wry::WebContext::new(Some(config::webview_dir()));
+    let webview = match WebViewBuilder::new_with_web_context(&mut web_context)
         .with_html(UI)
         .with_background_color((7, 4, 13, 255))
         .with_ipc_handler(move |req| {
@@ -93,6 +95,8 @@ fn run_ui(mut cfg: config::Launcher) {
     // Uma tarefa longa por vez (download da NVIDIA ou preparo dos shaders).
     let mut busy: Option<&'static str> = None;
     event_loop.run(move |event, _, control_flow| {
+        // O contexto do WebView2 vive enquanto a janela viver.
+        let _ = &web_context;
         *control_flow = ControlFlow::Wait;
         let reply = match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
@@ -171,7 +175,8 @@ fn start_nvidia(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
     });
 }
 
-/// Prepara os shaders pelo motor (`victory preload`) numa thread, mandando cada linha para a tela.
+/// Prepara os shaders pelo motor (`victory preload`) numa thread, mandando o andamento para a tela; no fim, anota no
+/// cache que terminou.
 fn start_preload(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
     std::thread::spawn(move || {
         let plan = launch::plan(&cfg);
@@ -179,19 +184,65 @@ fn start_preload(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
         let _ = std::fs::create_dir_all(&logs);
         let _ = std::fs::create_dir_all(&cfg.cache_dir);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let (engine, cache) = (Path::new(&cfg.engine), Path::new(&cfg.cache_dir));
         let result = if launch::game_running() {
-            Err("feche o jogo antes de preparar os shaders".to_owned())
+            Err("o motor já está aberto (o jogo ou outro preparo): feche e tente de novo".to_owned())
         } else {
-            install::preload(&plan.vars, Path::new(&cfg.engine), &cfg.game_dir, logs.join(format!("preload-{stamp}.log")), &mut |l| {
-                let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "preload", "text": l })));
+            install::preload(&plan.vars, engine, &cfg.game_dir, cache, logs.join(format!("preload-{stamp}.log")), &mut |p, no_cache, tempo| {
+                let _ = tasks.send_event(UserEvent::Task(andamento(p, no_cache, tempo)));
             })
         };
         let (ok, text) = match result {
-            Ok(t) => (true, format!("Shaders: {t}")),
+            Ok((p, no_cache, tempo)) => {
+                let (shaders, nao) = p.shaders.unwrap_or((no_cache, 0));
+                let pipelines = p.pipelines.unwrap_or(0);
+                let mut t = format!("Shaders preparados em {}: {} shaders", duracao(tempo), install::milhar(shaders));
+                if nao > 0 {
+                    t += &format!(" ({} o motor ainda não traduz)", install::milhar(nao));
+                }
+                if pipelines == 0 {
+                    t += ". Depois da primeira partida, prepare de novo: o jogo anota as pipelines que usa e o preparo as monta antes.";
+                } else {
+                    t += &format!(" e {} pipelines montadas.", install::milhar(pipelines));
+                }
+                if let Err(e) = install::marcar_preparo(cache, engine, shaders, nao, pipelines) {
+                    t += &format!(" (não deu para anotar o preparo no cache: {e})");
+                }
+                (true, t)
+            }
             Err(e) => (false, format!("Shaders: {e}")),
         };
         let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "preload", "finished": true, "ok": ok, "text": text })));
     });
+}
+
+/// O andamento do preparo como a tela mostra: etapa, contagem e tempo (`total` 0 = barra sem fim conhecido).
+fn andamento(p: &install::Preparo, no_cache: u64, tempo: std::time::Duration) -> Value {
+    let de = |feitos: u64, total: u64| format!("{} de {}", install::milhar(feitos), install::milhar(total));
+    let (titulo, texto, total) = match p.fase {
+        2 => (
+            "Etapa 2 de 3 · montando as pipelines anotadas pelas partidas",
+            if p.total == 0 { "nenhuma anotada ainda: a primeira partida anota".to_owned() } else { de(p.feitos, p.total) },
+            p.total,
+        ),
+        3 => (
+            "Etapa 3 de 3 · guardando na biblioteca de pipelines",
+            if p.total == 0 { "nada para guardar ainda".to_owned() } else { de(p.feitos, p.total) },
+            p.total,
+        ),
+        _ => ("Etapa 1 de 3 · traduzindo os shaders do jogo", format!("{} shaders no cache", install::milhar(p.feitos.max(no_cache))), 0),
+    };
+    json!({ "kind": "task", "name": "preload", "titulo": titulo, "text": texto, "done": p.feitos, "total": total, "segundos": tempo.as_secs() })
+}
+
+/// 845 s → "14 min 05 s".
+fn duracao(t: std::time::Duration) -> String {
+    let s = t.as_secs();
+    match s {
+        0..60 => format!("{s} s"),
+        60..3600 => format!("{} min {:02} s", s / 60, s % 60),
+        _ => format!("{} h {:02} min", s / 3600, s / 60 % 60),
+    }
 }
 
 /// Um pedido da tela; a resposta é sempre o estado inteiro, com um aviso quando há.
@@ -258,7 +309,12 @@ fn state(cfg: &config::Launcher, toast: Option<(bool, String)>, busy: Option<&'s
         .collect();
     let game = cfg.game_exe();
     let engine = Path::new(&cfg.engine);
-    let cache_files = std::fs::read_dir(&cfg.cache_dir).map_or(0, |d| d.count());
+    // Durante o preparo, a contagem fica com a tarefa (ela já conta a pasta).
+    let cache = if busy == Some("preload") {
+        (false, "preparando agora…".to_owned())
+    } else {
+        install::estado_cache(Path::new(&cfg.cache_dir), engine)
+    };
     json!({
         "kind": "state",
         "version": env!("CARGO_PKG_VERSION"),
@@ -269,7 +325,7 @@ fn state(cfg: &config::Launcher, toast: Option<(bool, String)>, busy: Option<&'s
             "game": [game.is_file(), if game.is_file() { "jogo encontrado".to_owned() } else { format!("falta {}", game.display()) }],
             "engine": [engine.is_file(), if engine.is_file() { "motor pronto".to_owned() } else { format!("falta {}", engine.display()) }],
             "nvidia": [plan.nvidia.is_ok(), match &plan.nvidia { Ok(()) => "DLSS e geração de quadros da NVIDIA (assinados)".to_owned(), Err(e) => e.clone() }],
-            "cache": [cache_files > 0, if cache_files > 0 { format!("cache de shaders com {cache_files} itens") } else { "cache de shaders vazio (prepare antes de jogar)".to_owned() }],
+            "cache": [cache.0, cache.1],
             "running": launch::game_running(),
         },
         "summary": plan.summary,

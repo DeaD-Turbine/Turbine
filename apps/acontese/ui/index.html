@@ -89,8 +89,13 @@ nav a:hover{color:var(--ink)}
 .steps .m{color:var(--muted);font-size:12px;margin-top:4px;word-break:break-all}
 .steps .btn:disabled{opacity:.35;cursor:default}
 .task{display:none;margin:16px 0 6px} .task.on{display:block}
+.task .tk{font:600 12px/1.3 var(--serif);letter-spacing:.16em;color:var(--gold2);margin-bottom:8px}
 .task .bar{height:6px;background:rgba(255,255,255,.08);overflow:hidden} .task .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ember),var(--gold2));box-shadow:0 0 12px var(--ember);transition:width .25s}
+.task.busy .bar i{width:32%;animation:vai 1.5s ease-in-out infinite}
+@keyframes vai{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
+@media (prefers-reduced-motion:reduce){.task.busy .bar i{animation:none;width:100%;opacity:.45}}
 .task .tt{margin-top:8px;font:12px "Cascadia Mono",Consolas,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task .hint{margin-top:6px;font-size:12px;color:var(--dim);line-height:1.5}
 .adv{margin-top:20px} .adv summary{cursor:pointer;font:600 11px/1 var(--serif);letter-spacing:.24em;color:var(--dim);margin-bottom:14px}
 .banner{margin:-6px 0 18px;padding:12px 14px;border-left:3px solid var(--ember);background:rgba(255,138,61,.08);font-size:13px}
 footer{position:fixed;left:0;right:0;bottom:0;height:46px;display:flex;align-items:center;gap:26px;padding:0 26px;z-index:6;
@@ -146,7 +151,7 @@ footer .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-r
     <div class="panel" id="p-instalar">
       <h2>INSTALAÇÃO</h2><p class="lead">Aponte para a <b>sua</b> cópia do jogo. Nada do jogo é distribuído pelo AconteseNvidia.</p>
       <div class="steps" id="steps"></div>
-      <div class="task" id="task"><div class="bar"><i></i></div><div class="tt"></div></div>
+      <div class="task" id="task"><div class="tk"></div><div class="bar"><i></i></div><div class="tt"></div><div class="hint"></div></div>
       <details class="adv"><summary>PASTAS AVANÇADAS</summary>
         <div id="fields"></div>
         <button class="btn" id="savepaths">SALVAR PASTAS</button><button class="btn" id="opendata">ABRIR DADOS E LOGS</button>
@@ -175,12 +180,27 @@ window.__acontese = (m) => {
   if (m && m.kind === 'state') { S = m; render(); if (m.toast) toast(m.toast[1], m.toast[0]); }
   else if (m && m.kind === 'task') showTask(m);
 };
+// 845 → "14 min 05 s".
+const tempo = (s) => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`
+  : `${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, '0')} min`;
+// Andamento de uma tarefa: sem total conhecido, a barra corre sem fim; com total, mostra a porcentagem.
 function showTask(m) {
   const t = $('#task'); t.classList.add('on');
   const pct = m.total ? Math.min(100, (100 * m.done) / m.total) : null;
-  $('#task .bar i').style.width = pct === null ? '100%' : pct.toFixed(1) + '%';
-  $('#task .bar i').style.opacity = pct === null ? '.45' : '1';
-  $('#task .tt').textContent = (pct === null ? '' : pct.toFixed(0) + '% · ') + (m.text || '');
+  t.classList.toggle('busy', pct === null);
+  $('#task .bar i').style.width = pct === null ? '' : pct.toFixed(1) + '%';
+  $('#task .tk').textContent = m.titulo || '';
+  $('#task .tt').textContent = (pct === null ? '' : pct.toFixed(0) + '% · ') + (m.text || '') + (m.segundos != null ? ' · ' + tempo(m.segundos) : '');
+  $('#task .hint').textContent = m.name === 'preload'
+    ? 'Pode deixar rodando: a primeira vez é a mais demorada. Se fechar o launcher, o preparo para; o que ficou pronto fica guardado e o próximo continua dali.'
+    : '';
+}
+// Fechar com uma tarefa em andamento pergunta antes (fechar encerra a tarefa junto).
+function fechar() {
+  if (S && S.busy && !confirm(S.busy === 'preload'
+    ? 'O preparo dos shaders está rodando. Fechar agora o interrompe; o que já ficou pronto fica guardado e o próximo preparo continua dali.\n\nFechar mesmo?'
+    : 'O download da NVIDIA está em andamento. Fechar agora o interrompe.\n\nFechar mesmo?')) return;
+  send({ cmd: 'close' });
 }
 
 function toast(text, ok) {
@@ -191,8 +211,8 @@ function render() {
   const c = S.checks;
   $('#summary').textContent = S.summary;
   $('#play').disabled = !(c.game[0] && c.engine[0]) || c.running;
-  $('#play').textContent = c.running ? 'JOGO ABERTO' : 'INICIAR';
-  $('#checks').innerHTML = [['Jogo', c.game], ['Motor', c.engine], ['NVIDIA', c.nvidia]]
+  $('#play').textContent = S.busy === 'preload' ? 'PREPARANDO SHADERS…' : c.running ? 'JOGO ABERTO' : 'INICIAR';
+  $('#checks').innerHTML = [['Jogo', c.game], ['Motor', c.engine], ['NVIDIA', c.nvidia], ['Shaders', c.cache]]
     .map(([n, [ok, msg]]) => `<div><b class="${ok ? 'ok' : 'bad'}">${ok ? '✔' : '✖'}</b><span><b style="width:auto">${n}</b> — ${esc(msg)}</span></div>`).join('');
   $('#notes').textContent = (S.notes || []).join(' · ');
   $('#banner') && $('#banner').remove();
@@ -203,7 +223,7 @@ function render() {
     step('I', 'JOGO', c.game, `<button class="btn" data-cmd="pick_game">ESCOLHER PASTA</button>`) +
     step('II', 'MOTOR', c.engine) +
     step('III', 'DLSS E GERAÇÃO DE QUADROS', c.nvidia, `<button class="btn" data-cmd="nvidia_get" ${busy ? 'disabled' : ''}>${c.nvidia[0] ? 'BAIXAR DE NOVO' : 'BAIXAR DA NVIDIA (≈35 MB)'}</button>`) +
-    step('IV', 'SHADERS', c.cache, `<button class="btn" data-cmd="preload" ${busy || !c.game[0] || !c.engine[0] ? 'disabled' : ''}>PREPARAR SHADERS</button>`);
+    step('IV', 'SHADERS', c.cache, `<button class="btn" data-cmd="preload" ${busy || !c.game[0] || !c.engine[0] ? 'disabled' : ''}>${c.cache[0] ? 'PREPARAR DE NOVO' : 'PREPARAR SHADERS'}</button>`);
   if (!busy) $('#task').classList.remove('on');
   $('#tabs').innerHTML = S.groups.map((g, i) => `<button class="${i === tab ? 'on' : ''}" data-tab="${i}">${esc(g.name)}</button>`).join('');
   $('#rows').innerHTML = S.groups[tab].items.map((it) => {
@@ -218,7 +238,7 @@ function render() {
   $('#cfgfile').textContent = 'Configuração do launcher: ' + S.config_file;
   $('#ver').textContent = S.version;
   const dot = (ok) => `<span class="dot" style="background:${ok ? 'var(--ok)' : 'var(--bad)'}"></span>`;
-  $('#foot').innerHTML = `<span>${dot(c.game[0])}JOGO</span><span>${dot(c.engine[0])}MOTOR</span><span>${dot(c.nvidia[0])}DLSS / GERAÇÃO DE QUADROS</span><span style="margin-left:auto">v${esc(S.version)}</span>`;
+  $('#foot').innerHTML = `<span>${dot(c.game[0])}JOGO</span><span>${dot(c.engine[0])}MOTOR</span><span>${dot(c.nvidia[0])}DLSS / GERAÇÃO DE QUADROS</span><span>${dot(c.cache[0])}SHADERS</span><span style="margin-left:auto">v${esc(S.version)}</span>`;
 }
 // Menu à esquerda (mouse e teclado, como num console).
 const items = [...document.querySelectorAll('nav a')];
@@ -228,7 +248,7 @@ function go(i, open) {
   items.forEach((a, k) => a.classList.toggle('sel', k === sel));
   if (!open) return;
   const page = items[sel].dataset.go;
-  if (page === 'sair') return send({ cmd: 'close' });
+  if (page === 'sair') return fechar();
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('on', p.id === 'p-' + page));
 }
 items.forEach((a, i) => { a.onmouseenter = () => go(i, false); a.onclick = () => go(i, true); });
@@ -243,7 +263,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b || !S) return;
   if (b.dataset.cmd) {
     if (b.dataset.cmd === 'nvidia_get') showTask({ text: 'conectando ao GitHub da NVIDIA…' });
-    if (b.dataset.cmd === 'preload') showTask({ text: 'abrindo o motor para preparar os shaders (pode levar alguns minutos)…' });
+    if (b.dataset.cmd === 'preload') showTask({ name: 'preload', titulo: 'Preparando os shaders', text: 'abrindo o motor…' });
     send({ cmd: b.dataset.cmd });
   }
   else if (b.dataset.tab !== undefined) { tab = +b.dataset.tab; render(); }
@@ -262,7 +282,7 @@ $('#savepaths').onclick = () => {
 };
 $('#opendata').onclick = () => S && send({ cmd: 'open', path: S.paths.data_dir });
 $('#bmin').onclick = () => send({ cmd: 'min' });
-$('#bclose').onclick = () => send({ cmd: 'close' });
+$('#bclose').onclick = fechar;
 $('#bar').addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('button')) send({ cmd: 'drag' }); });
 setInterval(() => send({ cmd: 'state' }), 4000);
 send({ cmd: 'state' });

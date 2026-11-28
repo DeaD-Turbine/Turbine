@@ -1,11 +1,14 @@
 //! Instalação: os arquivos oficiais do NVIDIA Streamline v2.14.16 tirados do zip da release no GitHub da NVIDIA sem
 //! baixar o zip inteiro (só os 12 arquivos, ~35 MB dos 263), com CRC32 de cada um e a assinatura da NVIDIA das 8 DLLs
-//! conferidos antes de ir para a pasta final; e o preparo dos shaders pelo motor (`victory preload`).
+//! conferidos antes de ir para a pasta final; e o preparo dos shaders pelo motor (`victory preload`), com o andamento
+//! lido das linhas do motor e da pasta do cache, e uma marca no cache quando ele termina.
 
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{net, nvidia};
 
@@ -157,9 +160,177 @@ pub fn nvidia_download(dest: &Path, progress: &mut dyn FnMut(u64, u64, &str)) ->
     ))
 }
 
+/// O andamento do `victory preload`, lido das linhas que o motor escreve. Fases: 1 = tradução dos shaders
+/// (`translate::precompile`), 2 = pipelines anotadas pelas partidas (`warm::run`), 3 = biblioteca de pipelines
+/// (`warm::into_library`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Preparo {
+    pub fase: u8,
+    /// Feitos na fase e o total dela (0: o motor não disse).
+    pub feitos: u64,
+    pub total: u64,
+    /// Fim da fase 1: (shaders no cache, os que não traduzem).
+    pub shaders: Option<(u64, u64)>,
+    /// Fim da fase 2: pipelines montadas.
+    pub pipelines: Option<u64>,
+    /// Fim da fase 3: (guardadas na biblioteca, de quantas).
+    pub biblioteca: Option<(u64, u64)>,
+}
+
+fn numeros(s: &str) -> Vec<u64> {
+    s.split(|c: char| !c.is_ascii_digit()).filter_map(|t| t.parse().ok()).collect()
+}
+
+impl Preparo {
+    /// Lê uma linha do motor; devolve se ela dizia algo do andamento.
+    pub fn linha(&mut self, l: &str) -> bool {
+        let n = numeros(l);
+        let at = |i: usize| n.get(i).copied().unwrap_or(0);
+        if l.contains(" shaders in the cache, ") {
+            // "N shaders in the cache, S s" a cada 1.000; no fim, "N shaders in the cache, F do not translate, S s".
+            self.fase = 1;
+            self.feitos = at(0);
+            if l.contains(" do not translate") {
+                self.shaders = Some((at(0), at(1)));
+            }
+        } else if l.contains(" pipelines known, ") {
+            // "K pipelines known, D made before (impressão), B bad; T to make, J processes": a impressão tem dígitos.
+            self.fase = 2;
+            self.feitos = 0;
+            self.total = l.split("; ").nth(1).and_then(|r| numeros(r).first().copied()).unwrap_or(0);
+        } else if l.contains(" made in ") && l.contains("ms each") {
+            self.fase = 2;
+            self.feitos = at(0);
+            self.pipelines = Some(at(0));
+        } else if l.starts_with("into the pipeline library: ") {
+            self.fase = 3;
+            self.feitos = 0;
+            self.total = at(0);
+        } else if l.contains(" in the pipeline library in ") {
+            self.fase = 3;
+            (self.feitos, self.total) = (at(0), at(1));
+            self.biblioteca = Some((at(0), at(1)));
+        } else if l.contains(" in the library, ") || (self.fase == 2 && l.contains(" of ") && l.ends_with(" s") && n.len() == 3) {
+            // "N of T in the library, S s" (fase 3) e "N of T, S s" (fase 2).
+            (self.feitos, self.total) = (at(0), at(1));
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+/// Arquivos dentro de `dir`, com as subpastas (o cache de shaders é um arquivo por shader, em 256 pastas).
+pub fn contar_arquivos(dir: &Path) -> u64 {
+    let mut n = 0;
+    let mut pastas = vec![dir.to_path_buf()];
+    while let Some(d) = pastas.pop() {
+        let Ok(lista) = std::fs::read_dir(&d) else { continue };
+        for e in lista.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => pastas.push(e.path()),
+                Ok(t) if t.is_file() => n += 1,
+                _ => {}
+            }
+        }
+    }
+    n
+}
+
+/// 31234 → "31.234".
+pub fn milhar(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Gravada no cache quando um preparo termina: com qual motor (tamanho e data do `victory.exe`) e quanto ficou pronto.
+const MARCA: &str = "acontese-preparo.txt";
+
+fn motor_id(engine: &Path) -> String {
+    std::fs::metadata(engine).map_or_else(
+        |_| String::new(),
+        |m| {
+            let quando = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            format!("{} {quando}", m.len())
+        },
+    )
+}
+
+/// Anota no cache que o preparo terminou com este motor.
+pub fn marcar_preparo(cache_dir: &Path, engine: &Path, shaders: u64, nao_traduzem: u64, pipelines: u64) -> Result<(), String> {
+    let quando = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let texto = format!(
+        "motor={}\nquando={quando}\nshaders={shaders}\nnao_traduzem={nao_traduzem}\npipelines={pipelines}\n",
+        motor_id(engine)
+    );
+    std::fs::write(cache_dir.join(MARCA), texto).map_err(|e| e.to_string())
+}
+
+/// Como está o cache de shaders, para a tela: (pronto, texto).
+pub fn estado_cache(cache_dir: &Path, engine: &Path) -> (bool, String) {
+    let marca = std::fs::read_to_string(cache_dir.join(MARCA)).unwrap_or_default();
+    let campo = |k: &str| marca.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_owned);
+    match campo("motor") {
+        Some(m) if m == motor_id(engine) => {
+            let n = campo("shaders").and_then(|s| s.parse().ok()).unwrap_or(0);
+            (true, format!("{} shaders preparados", milhar(n)))
+        }
+        Some(_) => (false, "o motor mudou desde o último preparo: prepare de novo".to_owned()),
+        None => match contar_arquivos(&cache_dir.join("shaders")) {
+            0 => (false, "cache vazio: prepare antes de jogar".to_owned()),
+            n => (false, format!("{} shaders no cache, mas o preparo não terminou", milhar(n))),
+        },
+    }
+}
+
+/// Põe o processo num "job" do Windows que fecha junto com o launcher (KILL_ON_JOB_CLOSE): fechado o launcher, o preparo
+/// não fica rodando escondido. Os processos que ele abre (os das pipelines) entram no mesmo job. O jogo nunca entra.
+fn amarrar_ao_launcher(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: chamadas simples da API com uma estrutura nossa; o handle do job fica aberto até o launcher fechar
+        // (é o fechamento dele que encerra o preparo).
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return 0;
+            }
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).unwrap_or(0);
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, std::ptr::from_ref(&info).cast(), size);
+            job as usize
+        }
+    });
+    if job != 0 {
+        // SAFETY: o handle do processo é válido enquanto `child` vive; o do job, até o launcher fechar.
+        unsafe { AssignProcessToJobObject(job as *mut core::ffi::c_void, child.as_raw_handle()) };
+    }
+}
+
 /// Prepara os shaders e as pipelines antes de jogar (`victory preload`, o mesmo do "PRELOAD SHADERS" do F1), com o
-/// mesmo ambiente de uma partida. `line` recebe cada linha que o motor escreve.
-pub fn preload(vars: &std::collections::BTreeMap<String, String>, engine: &Path, game_dir: &str, log: PathBuf, line: &mut dyn FnMut(&str)) -> Result<String, String> {
+/// mesmo ambiente de uma partida. `andamento(preparo, shaders no cache, tempo)` vem a cada segundo e a cada aviso do
+/// motor; no fim volta o mesmo trio.
+pub fn preload(
+    vars: &std::collections::BTreeMap<String, String>,
+    engine: &Path,
+    game_dir: &str,
+    cache_dir: &Path,
+    log: PathBuf,
+    andamento: &mut dyn FnMut(&Preparo, u64, Duration),
+) -> Result<(Preparo, u64, Duration), String> {
     let mut cmd = Command::new(engine);
     for (k, _) in std::env::vars_os() {
         if k.to_string_lossy().starts_with("VICTORY_") {
@@ -177,39 +348,110 @@ pub fn preload(vars: &std::collections::BTreeMap<String, String>, engine: &Path,
         .creation_flags(0x0800_0000)
         .spawn()
         .map_err(|e| format!("o motor não abriu: {e}"))?;
+    amarrar_ao_launcher(&child);
+    // O stderr vai inteiro para o log, em bytes crus: nada para de ler (e o motor nunca espera) se vier texto estranho.
     let stderr = child.stderr.take();
-    // O que vai para o stderr vai para o log, numa thread à parte.
     let log2 = log.clone();
     let side = std::thread::spawn(move || {
-        if let Some(err) = stderr {
-            let mut file = std::fs::File::create(&log2).ok();
-            for l in BufReader::new(err).lines().map_while(Result::ok) {
-                if let Some(f) = file.as_mut() {
-                    use std::io::Write;
-                    let _ = writeln!(f, "{l}");
+        if let Some(mut err) = stderr {
+            match std::fs::File::create(&log2) {
+                Ok(mut file) => {
+                    let _ = std::io::copy(&mut err, &mut file);
+                }
+                Err(_) => {
+                    let _ = std::io::copy(&mut err, &mut std::io::sink());
                 }
             }
         }
     });
-    if let Some(out) = child.stdout.take() {
-        for l in BufReader::new(out).lines().map_while(Result::ok) {
-            if !l.trim().is_empty() {
-                line(l.trim());
+    // O stdout linha a linha para cá, lido até o fim pelo mesmo motivo.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let Some(out) = stdout else { return };
+        let mut out = BufReader::new(out);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match out.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let _ = tx.send(String::from_utf8_lossy(&buf).trim().to_owned());
+                }
             }
+        }
+    });
+    let began = Instant::now();
+    let pasta = cache_dir.join("shaders");
+    let mut prep = Preparo { fase: 1, ..Preparo::default() };
+    let mut no_cache = contar_arquivos(&pasta);
+    let mut contado = Instant::now();
+    let mut avisado: Option<Instant> = None;
+    loop {
+        let mudou = match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(l) => prep.linha(&l),
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if contado.elapsed() >= Duration::from_secs(3) {
+            no_cache = contar_arquivos(&pasta);
+            contado = Instant::now();
+        }
+        if mudou || avisado.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+            andamento(&prep, no_cache, began.elapsed());
+            avisado = Some(Instant::now());
         }
     }
     let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = reader.join();
     let _ = side.join();
+    let no_cache = contar_arquivos(&pasta);
     if status.success() {
-        Ok("shaders e pipelines preparados".to_owned())
+        Ok((prep, no_cache, began.elapsed()))
     } else {
-        Err(format!("o preparo parou ({status}); detalhes em {}", log.display()))
+        Err(format!("o preparo parou ({status}); o que ficou pronto fica guardado. Detalhes em {}", log.display()))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{crc32, wanted};
+    use super::{Preparo, crc32, milhar, wanted};
+
+    /// As linhas que o `victory preload` escreve (main.rs `Command::Preload`, translate.rs, warm.rs), em ordem.
+    #[test]
+    fn as_linhas_do_motor_viram_andamento() {
+        let mut p = Preparo { fase: 1, ..Preparo::default() };
+        assert!(!p.linha("Preloading shaders: every shader of the title is translated, then the pipelines the game"));
+        assert!(!p.linha("A later update of this build, or a new graphics driver, may need a new preload."));
+        assert!(p.linha("25000 shaders in the cache, 412 s"));
+        assert_eq!((p.fase, p.feitos, p.total), (1, 25_000, 0));
+        assert!(p.linha("31234 shaders in the cache, 12 do not translate, 655 s"));
+        assert_eq!(p.shaders, Some((31_234, 12)));
+        assert!(!p.linha("     12  some reason  (e.g. 0123456789abcdef)"));
+        assert!(p.linha("0 pipelines known, 0 made before (a1b2c3d4e5f60718), 0 bad; 0 to make, 10 processes"));
+        assert_eq!((p.fase, p.feitos, p.total), (2, 0, 0));
+        assert!(p.linha("5200 pipelines known, 100 made before (9f8e7d6c5b4a3921), 3 bad; 5097 to make, 10 processes"));
+        assert_eq!(p.total, 5_097);
+        assert!(p.linha("1000 of 5097, 120 s"));
+        assert_eq!((p.fase, p.feitos, p.total), (2, 1_000, 5_097));
+        assert!(!p.linha("pipeline 77 0011223344556677: the compiler stopped"));
+        assert!(p.linha("5094 made in 610 s (2 have no host pipeline, 1 ended their process); ms each: median 50.1, p90 80.0, p99 900.5, most 2000, sum 300 s"));
+        assert_eq!(p.pipelines, Some(5_094));
+        assert!(p.linha("into the pipeline library: 1200 pipelines (loading and slow ones), 10 threads"));
+        assert_eq!((p.fase, p.feitos, p.total), (3, 0, 1_200));
+        assert!(p.linha("500 of 1200 in the library, 30 s"));
+        assert_eq!((p.fase, p.feitos, p.total), (3, 500, 1_200));
+        assert!(p.linha("1180 of 1200 in the pipeline library in 75 s"));
+        assert_eq!(p.biblioteca, Some((1_180, 1_200)));
+    }
+
+    #[test]
+    fn milhar_com_ponto() {
+        assert_eq!(milhar(0), "0");
+        assert_eq!(milhar(999), "999");
+        assert_eq!(milhar(1_000), "1.000");
+        assert_eq!(milhar(1_234_567), "1.234.567");
+    }
 
     #[test]
     fn crc32_matches_the_zip_one() {
