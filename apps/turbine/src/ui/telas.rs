@@ -233,8 +233,8 @@ pub fn topo(p: &mut Pintor, w: f32) {
     let g = p.g;
     let marca = Ret::new(16.0, 11.0, 28.0, 24.0);
     g.degrade("marca", SOL, marca, 5.0, (marca.x, marca.y), (marca.direita(), marca.baixo()));
-    g.texto("AN", Estilo::Botao, Ret::new(marca.x, marca.y + 4.0, marca.w, 16.0), Alinha::Centro, BRANCO);
-    g.texto("ACONTESE NVIDIA", Estilo::Aba, Ret::new(54.0, 15.0, 300.0, 18.0), Alinha::Esq, TEXTO.a(0.92));
+    g.texto("TB", Estilo::Botao, Ret::new(marca.x, marca.y + 4.0, marca.w, 16.0), Alinha::Centro, BRANCO);
+    g.texto("TURBINE", Estilo::Aba, Ret::new(54.0, 15.0, 300.0, 18.0), Alinha::Esq, TEXTO.a(0.92));
     p.botao(Ret::new(w - 92.0, 0.0, 46.0, 34.0), "—", Tipo::Janela, Some(Acao::Minimizar));
     p.botao(Ret::new(w - 46.0, 0.0, 46.0, 34.0), "✕", Tipo::Fechar, Some(Acao::Fechar));
 }
@@ -296,11 +296,11 @@ pub fn inicio(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     let x = dir - largura;
     let mut y = base - 352.0;
     // Sombra atrás da marca: legível sobre qualquer parte da capa.
-    g.texto("ACONTESE", Estilo::Logo, Ret::new(x + 2.0, y + 3.0, largura, 72.0), Alinha::Dir, FUNDO.a(0.55));
-    g.texto_degrade("ACONTESE", Estilo::Logo, Ret::new(x, y, largura, 72.0), Alinha::Dir, "logo", LOGO);
+    g.texto("TURBINE", Estilo::Logo, Ret::new(x + 2.0, y + 3.0, largura, 72.0), Alinha::Dir, FUNDO.a(0.55));
+    g.texto_degrade("TURBINE", Estilo::Logo, Ret::new(x, y, largura, 72.0), Alinha::Dir, "logo", LOGO);
     y += 70.0;
-    g.texto("NVIDIA · VICTORY BRASIL", Estilo::LogoSub, Ret::new(x + 1.0, y + 2.0, largura, 22.0), Alinha::Dir, FUNDO.a(0.6));
-    g.texto("NVIDIA · VICTORY BRASIL", Estilo::LogoSub, Ret::new(x, y, largura, 22.0), Alinha::Dir, CIANO);
+    g.texto("DESEMPENHO PARA NVIDIA RTX", Estilo::LogoSub, Ret::new(x + 1.0, y + 2.0, largura, 22.0), Alinha::Dir, FUNDO.a(0.6));
+    g.texto("DESEMPENHO PARA NVIDIA RTX", Estilo::LogoSub, Ret::new(x, y, largura, 22.0), Alinha::Dir, CIANO);
     y += 42.0;
 
     let preparando = d.tarefa.is_some_and(|t| t.nome == "preload");
@@ -504,7 +504,7 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     caixa(g, painel);
     let esquerda = Ret::new(painel.x + 28.0, painel.y + 18.0, (painel.w - 84.0) * 0.57, painel.h - 36.0);
     g.texto("INSTALAÇÃO", Estilo::Titulo, Ret::new(esquerda.x, esquerda.y, 400.0, 40.0), Alinha::Esq, TEXTO);
-    let sub = "Aponte para a sua cópia do jogo. Nada do jogo é distribuído pelo AconteseNvidia.";
+    let sub = "Aponte para a sua cópia do jogo. Nada do jogo é distribuído pelo Turbine.";
     g.texto(sub, Estilo::Pequeno, Ret::new(esquerda.x + 2.0, esquerda.y + 42.0, esquerda.w, 18.0), Alinha::Esq, APAGADO);
 
     let f = d.foto;
@@ -641,7 +641,9 @@ pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     }
     p.botao(Ret::new(bx, y, 200.0, 38.0), "PROCURAR AGORA", Tipo::Normal, (livre && !a.procurando).then_some(Acao::ProcurarAtualizacao));
     bx += 212.0;
-    p.botao(Ret::new(bx, y, 220.0, 38.0), "ABRIR AS RELEASES", Tipo::Normal, Some(Acao::Abrir(atualizar::pagina_das_releases())));
+    if atualizar::tem_repo() {
+        p.botao(Ret::new(bx, y, 220.0, 38.0), "ABRIR AS RELEASES", Tipo::Normal, Some(Acao::Abrir(atualizar::pagina_das_releases())));
+    }
     y += 60.0;
 
     if let Some(t) = d.tarefa.filter(|t| t.nome == "atualizar") {
@@ -675,9 +677,11 @@ pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         p.botao(Ret::new(bx, codigo_y + 64.0, 262.0, 32.0), "ABRIR A PASTA DO CÓDIGO", Tipo::Normal, Some(Acao::Abrir(pasta.clone())));
         bx += 274.0;
     }
-    p.botao(Ret::new(bx, codigo_y + 64.0, 176.0, 32.0), "VER NO GITHUB", Tipo::Normal, Some(Acao::Abrir(atualizar::pagina_do_codigo())));
-    bx += 188.0;
-    p.botao(Ret::new(bx, codigo_y + 64.0, 196.0, 32.0), "BAIXAR O CÓDIGO", Tipo::Normal, Some(Acao::Abrir(atualizar::zip_do_codigo())));
+    if atualizar::tem_repo() {
+        p.botao(Ret::new(bx, codigo_y + 64.0, 176.0, 32.0), "VER NO GITHUB", Tipo::Normal, Some(Acao::Abrir(atualizar::pagina_do_codigo())));
+        bx += 188.0;
+        p.botao(Ret::new(bx, codigo_y + 64.0, 196.0, 32.0), "BAIXAR O CÓDIGO", Tipo::Normal, Some(Acao::Abrir(atualizar::zip_do_codigo())));
+    }
     let explica = if atualizar::configurada() {
         "As versões vêm das Releases do repositório no GitHub. O launcher baixa o pacote e só instala se a assinatura dele bater com a chave embutida aqui: um pacote alterado no caminho é recusado e nada é trocado. Depois de atualizar, ele reabre sozinho."
     } else {

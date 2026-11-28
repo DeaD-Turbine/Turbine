@@ -1,10 +1,10 @@
-﻿# Gera apps\acontese\assets\acontese.ico: a marca original do AconteseNvidia ("AN" num quadrado com o degradê rosa e
-# laranja do launcher), em 16 a 256 pixels, cada tamanho em PNG dentro do .ico. É o ícone do .exe. O logo do jogo nunca
+﻿# Gera apps\turbine\assets\turbine.ico: a marca do Turbine ("T" num quadrado com o degradê ciano e azul,
+# feita para o Turbine), em 16 a 256 pixels, cada tamanho em PNG dentro do .ico. É o ícone do .exe. O logo do jogo nunca
 # vai no exe nem no repositório: o launcher usa o da cópia do usuário, em tempo de execução (src\icone.rs).
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $raiz = Split-Path -Parent $PSScriptRoot
-$destino = Join-Path $raiz 'apps\acontese\assets\acontese.ico'
+$destino = Join-Path $raiz 'apps\turbine\assets\turbine.ico'
 New-Item -ItemType Directory -Force (Split-Path $destino) | Out-Null
 
 function Desenhar([int]$lado) {
@@ -13,7 +13,7 @@ function Desenhar([int]$lado) {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
     $g.Clear([System.Drawing.Color]::Transparent)
-    # Quadrado de cantos redondos com o degradê do botão JOGAR.
+    # Quadrado de cantos redondos com o degradê ciano e azul.
     $m = [Math]::Max(1, [int]($lado * 0.04)); $l = $lado - 2 * $m; $r = [Math]::Max(2, [int]($l * 0.22))
     $caminho = New-Object System.Drawing.Drawing2D.GraphicsPath
     $caminho.AddArc($m, $m, 2 * $r, 2 * $r, 180, 90)
@@ -21,16 +21,16 @@ function Desenhar([int]$lado) {
     $caminho.AddArc($m + $l - 2 * $r, $m + $l - 2 * $r, 2 * $r, 2 * $r, 0, 90)
     $caminho.AddArc($m, $m + $l - 2 * $r, 2 * $r, 2 * $r, 90, 90)
     $caminho.CloseFigure()
-    $rosa = [System.Drawing.Color]::FromArgb(255, 0xFF, 0x3F, 0x8E); $laranja = [System.Drawing.Color]::FromArgb(255, 0xFF, 0x9A, 0x3C)
-    $pincel = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point $lado, $lado), $rosa, $laranja
+    $ciano = [System.Drawing.Color]::FromArgb(255, 0x22, 0xD3, 0xEE); $azul = [System.Drawing.Color]::FromArgb(255, 0x25, 0x63, 0xEB)
+    $pincel = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point $lado, $lado), $ciano, $azul
     $g.FillPath($pincel, $caminho)
-    # "AN" em branco (Bahnschrift, que vem no Windows 10 e 11; senão a do sistema).
+    # "T" em branco (Bahnschrift, que vem no Windows 10 e 11; senão a do sistema).
     $familia = if ((New-Object System.Drawing.Text.InstalledFontCollection).Families.Name -contains 'Bahnschrift') { 'Bahnschrift' } else { 'Segoe UI' }
-    $fonte = New-Object System.Drawing.Font $familia, ([float]($lado * 0.42)), ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
+    $fonte = New-Object System.Drawing.Font $familia, ([float]($lado * 0.62)), ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
     $formato = New-Object System.Drawing.StringFormat
     $formato.Alignment = [System.Drawing.StringAlignment]::Center; $formato.LineAlignment = [System.Drawing.StringAlignment]::Center
     $area = New-Object System.Drawing.RectangleF 0, ([float]($lado * 0.03)), $lado, $lado
-    $g.DrawString('AN', $fonte, [System.Drawing.Brushes]::White, $area, $formato)
+    $g.DrawString('T', $fonte, [System.Drawing.Brushes]::White, $area, $formato)
     $g.Dispose()
     $fluxo = New-Object System.IO.MemoryStream
     $bmp.Save($fluxo, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()

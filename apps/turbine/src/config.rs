@@ -1,9 +1,9 @@
 //! Onde o launcher acha cada coisa: o jogo do usuário, o motor (`victory.exe`), dados, cache, os arquivos da NVIDIA e o
 //! arquivo de configurações (o mesmo que o menu F1 do jogo grava).
 //!
-//! Portátil: a configuração fica ao lado do exe (`AconteseNvidia.toml`), e tudo o que está dentro da pasta do launcher é
+//! Portátil: a configuração fica ao lado do exe (`Turbine.toml`), e tudo o que está dentro da pasta do launcher é
 //! guardado relativo a ela. Mover, copiar ou atualizar a pasta continua funcionando, e cada instalação usa as suas
-//! coisas. Os padrões ficam numa subpasta `acontese\` (dados, cache, NVIDIA e configurações), que não se mistura com nada,
+//! coisas. Os padrões ficam numa subpasta `turbine\` (dados, cache, NVIDIA e configurações), que não se mistura com nada,
 //! nem com a pasta `data` do jogo quando o launcher está dentro da pasta dele. O motor e o jogo são achados sozinhos, e
 //! cada caminho pode ser trocado por uma pasta escolhida na INSTALAÇÃO.
 
@@ -12,7 +12,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// A configuração de cada instalação, ao lado do exe.
-pub const ARQUIVO: &str = "AconteseNvidia.toml";
+pub const ARQUIVO: &str = "Turbine.toml";
+
+/// A configuração de uma instalação do AconteseNvidia (o launcher de que o Turbine veio), na mesma pasta: lida quando
+/// ainda não há `Turbine.toml`, com os caminhos que ela guarda (shaders preparados, saves e configurações ficam onde estão).
+const ARQUIVO_ANTERIOR: &str = "AconteseNvidia.toml";
 
 /// O executável do jogo, na pasta da cópia do usuário.
 const JOGO_EXE: &str = "game_scarlett_master.exe";
@@ -43,14 +47,14 @@ fn texto(p: &Path) -> String {
 
 /// Os padrões de uma instalação em `base`.
 fn padrao_em(base: &Path) -> Launcher {
-    let nossa = base.join("acontese");
+    let nossa = base.join("turbine");
     Launcher {
         game_dir: String::new(),
         engine: texto(&base.join("engine").join("victory.exe")),
         data_dir: texto(&nossa.join("dados")),
         cache_dir: texto(&nossa.join("cache")),
         nvidia_dir: texto(&nossa.join("nvidia")),
-        menu_file: texto(&nossa.join("config").join("acontese.txt")),
+        menu_file: texto(&nossa.join("config").join("turbine.txt")),
         capa: String::new(),
     }
 }
@@ -68,16 +72,16 @@ pub fn exe_dir() -> PathBuf {
 
 /// A subpasta do launcher para o que é dele (o ícone VI dos atalhos e, por padrão, dados, cache e configurações).
 pub fn nossa() -> PathBuf {
-    exe_dir().join("acontese")
+    exe_dir().join("turbine")
 }
 
-/// A configuração desta instalação: `AconteseNvidia.toml` ao lado do exe.
+/// A configuração desta instalação: `Turbine.toml` ao lado do exe.
 pub fn file() -> PathBuf {
     exe_dir().join(ARQUIVO)
 }
 
 /// A configuração das versões até a 0.2.2: uma só por usuário, com caminhos absolutos
-/// (`%LOCALAPPDATA%\AconteseNvidia\launcher.toml`).
+/// (`%LOCALAPPDATA%\AconteseNvidia\launcher.toml`, do launcher de que o Turbine veio).
 fn antiga() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AconteseNvidia").join("launcher.toml"))
 }
@@ -127,7 +131,7 @@ pub fn mesmo_caminho(a: &Path, b: &Path) -> bool {
     resto_em(&a.to_string_lossy(), b).is_some_and(|r| r.as_os_str().is_empty())
 }
 
-/// Os padrões desta instalação: o motor em `engine\` e o resto em `acontese\`, na pasta do launcher.
+/// Os padrões desta instalação: o motor em `engine\` e o resto em `turbine\`, na pasta do launcher.
 pub fn padrao_da_pasta() -> Launcher {
     padrao_em(&exe_dir())
 }
@@ -164,7 +168,7 @@ impl Launcher {
     /// DO LAUNCHER (`mover`) traz para cá o que ficou fora.
     fn carregar_em(base: &Path, antiga: Option<&Path>) -> Self {
         let ler = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| toml::from_str::<Launcher>(&t).ok());
-        let mut cfg = match ler(&base.join(ARQUIVO)) {
+        let mut cfg = match ler(&base.join(ARQUIVO)).or_else(|| ler(&base.join(ARQUIVO_ANTERIOR))) {
             Some(c) => c.mapear(|s| absoluto_de(s, base)),
             None => {
                 let mut c = padrao_em(base);
@@ -250,7 +254,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn pasta(nome: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("acontese-cfg-{nome}-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("turbine-cfg-{nome}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
@@ -265,9 +269,9 @@ mod tests {
         let base = Path::new(r"D:\Jogos\Leonida");
         assert!(dentro(r"d:\jogos\leonida\engine\victory.exe", base));
         assert!(dentro(r"D:\Jogos\Leonida", base));
-        assert!(dentro(r"D:/Jogos/Leonida/acontese/cache", base));
+        assert!(dentro(r"D:/Jogos/Leonida/turbine/cache", base));
         assert!(!dentro(r"D:\Jogos\Leonidax\a", base));
-        assert!(!dentro(r"E:\Outra\AconteseNvidia\cache", base));
+        assert!(!dentro(r"E:\Outra\Turbine\cache", base));
         assert!(!dentro("", base));
         assert_eq!(relativo_a(r"D:\Jogos\Leonida\engine\victory.exe", base), r"engine\victory.exe");
         assert_eq!(relativo_a(r"D:\Jogos\Leonida\", base), ".");
@@ -288,18 +292,18 @@ mod tests {
         std::fs::create_dir_all(base.join("engine")).unwrap();
         std::fs::write(base.join("engine").join("victory.exe"), b"MZ").unwrap();
         let antiga = base.join("antiga.toml");
-        let outra = Launcher { game_dir: r"Z:\nao-existe".to_owned(), ..padrao_em(Path::new(r"E:\Outra\AconteseNvidia")) };
+        let outra = Launcher { game_dir: r"Z:\nao-existe".to_owned(), ..padrao_em(Path::new(r"E:\Outra\Turbine")) };
         std::fs::write(&antiga, toml::to_string(&outra).unwrap()).unwrap();
         let cfg = Launcher::carregar_em(&base, Some(&antiga));
         assert_eq!(Path::new(&cfg.game_dir), base.as_path());
         assert_eq!(Path::new(&cfg.engine), base.join("engine").join("victory.exe"));
-        assert_eq!(Path::new(&cfg.cache_dir), base.join("acontese").join("cache"));
+        assert_eq!(Path::new(&cfg.cache_dir), base.join("turbine").join("cache"));
         // Guardada relativa e lida de volta igual.
         cfg.salvar_em(&base).unwrap();
         let g = guardado(&base);
         assert_eq!(g.engine, r"engine\victory.exe");
         assert_eq!(g.game_dir, ".");
-        assert_eq!(g.cache_dir, r"acontese\cache");
+        assert_eq!(g.cache_dir, r"turbine\cache");
         assert_eq!(Launcher::carregar_em(&base, None), cfg);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -315,7 +319,7 @@ mod tests {
         for p in ["data", "cache", "config"] {
             std::fs::create_dir_all(fora.join(p)).unwrap();
         }
-        std::fs::write(fora.join("config").join("acontese.txt"), "VICTORY_DLSS=quality\r\n").unwrap();
+        std::fs::write(fora.join("config").join("turbine.txt"), "VICTORY_DLSS=quality\r\n").unwrap();
         let antiga = base.join("launcher.toml");
         let dela = Launcher {
             game_dir: String::new(),
@@ -323,7 +327,7 @@ mod tests {
             data_dir: texto(&fora.join("data")),
             cache_dir: texto(&fora.join("cache")),
             nvidia_dir: texto(&fora.join("nvidia").join("bin").join("x64")),
-            menu_file: texto(&fora.join("config").join("acontese.txt")),
+            menu_file: texto(&fora.join("config").join("turbine.txt")),
             capa: String::new(),
         };
         std::fs::write(&antiga, toml::to_string(&dela).unwrap()).unwrap();
@@ -331,7 +335,7 @@ mod tests {
         assert_eq!(cfg.data_dir, dela.data_dir);
         assert_eq!(cfg.cache_dir, dela.cache_dir);
         assert_eq!(cfg.menu_file, dela.menu_file);
-        assert_eq!(Path::new(&cfg.nvidia_dir), base.join("acontese").join("nvidia"), "a da NVIDIA não existe mais");
+        assert_eq!(Path::new(&cfg.nvidia_dir), base.join("turbine").join("nvidia"), "a da NVIDIA não existe mais");
         assert_eq!(Path::new(&cfg.engine), base.join("engine").join("victory.exe"), "o motor é o que veio com o launcher");
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&fora);
@@ -360,7 +364,7 @@ mod tests {
             data_dir: texto(&base.join("data")),
             cache_dir: texto(&base.join("cache")),
             nvidia_dir: texto(&base.join("nvidia").join("bin").join("x64")),
-            menu_file: texto(&base.join("config").join("acontese.txt")),
+            menu_file: texto(&base.join("config").join("turbine.txt")),
             capa: String::new(),
         };
         std::fs::write(&antiga, toml::to_string(&dela).unwrap()).unwrap();
@@ -378,7 +382,7 @@ mod tests {
         let b = pasta("movida-b");
         std::fs::rename(a.join(ARQUIVO), b.join(ARQUIVO)).unwrap();
         let movida = Launcher::carregar_em(&b, None);
-        assert_eq!(Path::new(&movida.data_dir), b.join("acontese").join("dados"));
+        assert_eq!(Path::new(&movida.data_dir), b.join("turbine").join("dados"));
         assert_eq!(Path::new(&movida.engine), b.join("engine").join("victory.exe"));
         assert_eq!(movida.cache_dir, r"D:\cache-meu");
         let _ = std::fs::remove_dir_all(&a);

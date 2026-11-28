@@ -349,7 +349,7 @@ pub fn milhar(n: u64) -> String {
 }
 
 /// Gravada no cache quando um preparo termina: com qual motor e quanto ficou pronto.
-const MARCA: &str = "acontese-preparo.txt";
+const MARCA: &str = "turbine-preparo.txt";
 
 /// O motor pelo build: o tamanho e a data de compilação gravada no cabeçalho do exe (o `TimeDateStamp` do PE). Não muda
 /// quando o arquivo é copiado, extraído de um zip ou regravado por uma atualização; muda quando o motor é outro. Vazio:
@@ -626,7 +626,7 @@ mod tests {
     /// da v0.2.3 (sem o tradutor) só para o mesmo build.
     #[test]
     fn o_preparo_segue_o_tradutor_do_motor() {
-        let dir = std::env::temp_dir().join(format!("acontese-marca-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("turbine-marca-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let motor = dir.join("victory.exe");
@@ -644,11 +644,11 @@ mod tests {
         assert!(estado_cache(&dir, &motor).0, "outro build com o mesmo tradutor: os shaders continuam valendo");
         std::fs::write(&motor, exe_falso(0x6749_0000, &t2)).unwrap();
         assert!(!estado_cache(&dir, &motor).0, "outro tradutor: prepare de novo");
-        std::fs::write(dir.join("acontese-preparo.txt"), format!("motor={tamanho} 1764300000\nshaders=25760\n")).unwrap();
+        std::fs::write(dir.join("turbine-preparo.txt"), format!("motor={tamanho} 1764300000\nshaders=25760\n")).unwrap();
         assert!(estado_cache(&dir, &motor).0, "marca da v0.2.2 com o mesmo tamanho");
-        std::fs::write(dir.join("acontese-preparo.txt"), "motor=999 1764300000\nshaders=25760\n").unwrap();
+        std::fs::write(dir.join("turbine-preparo.txt"), "motor=999 1764300000\nshaders=25760\n").unwrap();
         assert!(!estado_cache(&dir, &motor).0, "marca da v0.2.2 de outro motor");
-        std::fs::write(dir.join("acontese-preparo.txt"), "motor=pe 999 6748ffff\nshaders=25760\n").unwrap();
+        std::fs::write(dir.join("turbine-preparo.txt"), "motor=pe 999 6748ffff\nshaders=25760\n").unwrap();
         assert!(!estado_cache(&dir, &motor).0, "marca da v0.2.3 de outro build, sem o tradutor");
         assert_eq!(motor_id(&dir.join("nao-existe.exe")), "");
         assert_eq!(tradutor(&dir.join("nao-existe.exe")), "");
@@ -696,14 +696,14 @@ mod tests {
         zip
     }
 
-    /// Um pacote de verdade (feito pelo `scripts/empacotar-acontese.ps1`): `ACONTESE_ZIP=<zip> cargo test -- --ignored`.
+    /// Um pacote de verdade (feito pelo `scripts/empacotar-turbine.ps1`): `TURBINE_ZIP=<zip> cargo test -- --ignored`.
     #[test]
     #[ignore]
     fn le_um_pacote_de_verdade() {
-        let caminho = std::env::var("ACONTESE_ZIP").expect("ACONTESE_ZIP=<pacote.zip>");
+        let caminho = std::env::var("TURBINE_ZIP").expect("TURBINE_ZIP=<pacote.zip>");
         let arquivos = ler_zip(&std::fs::read(caminho).unwrap()).unwrap();
         let nomes: Vec<&str> = arquivos.iter().map(|(n, _)| n.as_str()).collect();
-        assert!(nomes.contains(&"AconteseNvidia.exe") && nomes.contains(&"engine/victory.exe"), "{nomes:?}");
+        assert!(nomes.contains(&"Turbine.exe") && nomes.contains(&"engine/victory.exe"), "{nomes:?}");
         for (nome, dados) in arquivos.iter().filter(|(n, _)| n.ends_with(".exe")) {
             assert_eq!(&dados[..2], b"MZ", "{nome} é um exe");
         }
@@ -711,11 +711,11 @@ mod tests {
 
     #[test]
     fn le_o_pacote_do_launcher() {
-        let zip = zip_guardado(&[("AconteseNvidia.exe", b"launcher"), ("engine\\victory.exe", b"motor")]);
+        let zip = zip_guardado(&[("Turbine.exe", b"launcher"), ("engine\\victory.exe", b"motor")]);
         let arquivos = ler_zip(&zip).unwrap();
-        assert_eq!(arquivos, vec![("AconteseNvidia.exe".to_owned(), b"launcher".to_vec()), ("engine/victory.exe".to_owned(), b"motor".to_vec())]);
+        assert_eq!(arquivos, vec![("Turbine.exe".to_owned(), b"launcher".to_vec()), ("engine/victory.exe".to_owned(), b"motor".to_vec())]);
         let mut estragado = zip.clone();
-        estragado[30 + "AconteseNvidia.exe".len()] ^= 1;
+        estragado[30 + "Turbine.exe".len()] ^= 1;
         assert!(ler_zip(&estragado).is_err(), "o CRC32 pega o byte trocado");
         assert!(ler_zip(&zip[..zip.len() - 30]).is_err());
     }
@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn bytes_a_ler_soma_a_pasta_inteira() {
-        let dir = std::env::temp_dir().join(format!("acontese-teste-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("turbine-teste-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("a.rpf"), [0u8; 10]).unwrap();

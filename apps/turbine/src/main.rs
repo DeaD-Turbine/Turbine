@@ -1,4 +1,4 @@
-//! AconteseNvidia: o launcher do VIctory (fusão trustno1 + o pacote do VIctory Brasil). Instalação, configurações (as
+//! Turbine: o launcher do VIctory (fusão trustno1 + o pacote do VIctory Brasil). Instalação, configurações (as
 //! mesmas do menu F1 do jogo, no mesmo arquivo), DLSS e geração de quadros oficiais da NVIDIA e o jogo. A tela é um app
 //! nativo do Windows (Win32 + Direct2D, `ui`); o resto é o mesmo de sempre.
 //!
@@ -93,7 +93,7 @@ fn main() {
 pub(crate) fn message_box(text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (text, title) = (wide(text), wide("AconteseNvidia"));
+    let (text, title) = (wide(text), wide("Turbine"));
     // SAFETY: textos terminados em zero que vivem durante a chamada.
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING) };
 }

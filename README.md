@@ -1,26 +1,9 @@
-# AconteseNvidia
+# Turbine
 
-**Fork do [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) feito para deixar o VIctory mais fácil
-de usar, com foco em desempenho e melhorias.** O VIctory-NVIDIA, de trustno1-coder, é a linhagem do
-[VIctory](https://github.com/Marvisak/VIctory) afinada para placas NVIDIA. Este fork mantém tudo o que ele faz e
-acrescenta:
-
-- **Um launcher de verdade** (`apps/acontese`, `AconteseNvidia.exe`): um app nativo do Windows que instala, configura e
-  abre o jogo. Ele faz o seguinte:
-  - escolhe a pasta do jogo;
-  - baixa os arquivos oficiais do DLSS e da geração de quadros direto da NVIDIA;
-  - prepara os shaders com barra de progresso;
-  - guarda as mesmas configurações do menu F1 do jogo, no mesmo arquivo.
-
-  A capa é a arte da **sua** cópia do jogo, lida da pasta dela.
-- **Desempenho**: o pacote da thread de envio do VIctory Brasil, atrás de chaves que o motor deixa desligadas e o
-  launcher liga. São elas:
-  - `VICTORY_LAND_ASIDE`: reset e devolução das listas na thread auxiliar;
-  - `VICTORY_PRELUDE_AHEAD`: prelúdio resetado junto da lista;
-  - `VICTORY_LIST_CLOSED_POOL`: listas fechadas antes, fora da thread de envio.
-- **Segurança**: só arquivos oficiais, do repositório da NVIDIA
-  ([NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline), v2.14.16), usados só com a assinatura digital da
-  NVIDIA conferida. O MFG Unlocker e os downloaders do `victory play` ficam desligados.
+**Um launcher e um motor para jogar no PC, com placa NVIDIA RTX, a cópia de Xbox Series que você tem, com foco em
+desempenho.** O motor é o do [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA), atualizado. O launcher
+nasceu do [AconteseNvidia](https://github.com/Rafa23xz/AconteseNvidia). O que o Turbine muda está em
+[O que é nosso](#o-que-é-nosso).
 
 > **Nada do jogo é distribuído aqui** ([docs/asset-policy.md](docs/asset-policy.md)). Você precisa da **sua** cópia do
 > jogo (Xbox Series, versão 1.0.2.1).
@@ -28,112 +11,100 @@ acrescenta:
 ## Requisitos
 
 - Windows 11, 64 bits.
-- GPU NVIDIA RTX. Geração de quadros: 2x numa RTX 40; mais de 2x só numa RTX 50 (o motor usa o máximo que a placa
-  aceita).
+- GPU NVIDIA RTX. Geração de quadros 2x numa RTX 40; mais de 2x só numa RTX 50.
+
+## O que é nosso
+
+- **Motor atualizado.** É o VIctory-NVIDIA até f4608f0, de 28/11/2026, com o tradutor de shaders novo, a pilha de
+  memória e o mouse e teclado. Por cima vai o pacote da thread de envio do VIctory Brasil:
+  - `VICTORY_LAND_ASIDE`: as listas que pousam são resetadas pela thread auxiliar.
+  - `VICTORY_LIST_CLOSED_POOL`: as listas são fechadas antes, fora da thread de envio.
+
+  O `VICTORY_PRELUDE_AHEAD` saiu, porque o motor novo reaproveita os prelúdios entre listas.
+- **O launcher passa o que o `victory play` novo liga.** São estas chaves:
+  - `VICTORY_TEXSPK_PASS_MS` e `VICTORY_PASSES_HOT`;
+  - `VICTORY_HELPER_PRIORITY`;
+  - a pilha de memória: `VICTORY_SLOT_EVICT`, `VICTORY_ALLOCATOR_TRIM` e `VICTORY_BUDGET_PACK`.
+- **Partida de aquecimento.** Com a geração de quadros pronta, a primeira partida de um motor novo fica presa em 14
+  fps. Por isso ela joga 10 segundos no mundo e reinicia sozinha uma vez. A marca fica em `<dados>\warmed`.
+- **Nome, ícone e atualizações próprios.** Enquanto o Turbine não tiver Releases próprias, o launcher não procura nem
+  instala versão nova.
+- **Compatível com uma instalação do AconteseNvidia na mesma pasta.** Sem `Turbine.toml`, o launcher lê o
+  `AconteseNvidia.toml`, com os caminhos que ele guarda. Assim os shaders, os saves e as configurações continuam onde
+  estão.
 
 ## Compilar
 
 Com o Rust do `rust-toolchain.toml` e o Visual Studio Build Tools (MSVC):
 
 ```
-cargo build --release -p victory -p acontese
+cargo build --release -p victory -p turbine
 ```
 
-Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe` (o launcher).
+Saem `target/release/victory.exe` (o motor) e `target/release/Turbine.exe` (o launcher).
 
-## Editar o motor (código aberto)
+O cache de shaders é amarrado a um hash das fontes de `crates/victory-shader`, do `Cargo.lock` e do
+`rust-toolchain.toml` (`crates/victory-gpu/build.rs`). Mudar o tradutor ou as dependências pede um novo preparo de
+shaders. Mexer no resto do motor não pede.
 
-O código inteiro do motor e do launcher está aqui, sob a GPL. Cada Release traz o da versão dela: o **Source code** da
-página da Release, montado pela tag, é o mesmo dos exes do zip. O launcher abre esse código em **ATUALIZAÇÕES →
-CÓDIGO ABERTO**. Onde fica cada parte:
+## Onde fica cada parte
 
-- `apps/victory`: o motor (`victory.exe`), com a linha de comando, o `play` e o `preload`;
-- `crates/victory-gpu`: os comandos e a memória da GPU do console traduzidos para o D3D12 do PC, o menu F1 e o painel F3;
-- `crates/victory-shader`: a tradução dos shaders do console;
-- `crates/victory-loader`, `victory-hle`, `victory-pe`: rodar o executável do jogo e a API do sistema que ele chama;
-- `crates/victory-game`, `victory-formats`, `victory-pipeline`, `victory-core`: o que é específico do jogo, formatos,
-  conversões em cache e a base comum;
-- `apps/acontese`: o launcher.
-
-Para testar o seu motor, compile (`cargo build --release -p victory`) e, no launcher, vá em **INSTALAÇÃO → MOTOR →
-ESCOLHER PASTA** e aponte para a pasta do seu `victory.exe` (por exemplo `target\release`). Para voltar ao motor que veio
-no zip, escolha a pasta do launcher.
-
-Os shaders preparados valem enquanto o **tradutor** não muda. O cache do motor é amarrado a um hash, e não ao exe.
-Esse hash é feito das fontes de `crates/victory-shader`, do `Cargo.lock` e do `rust-toolchain.toml`
-(`crates/victory-gpu/build.rs`). Mexer no resto do motor não pede preparo novo; mudar dependências pede.
-
-Para contribuir, faça um fork e mande um pull request para a branch `acontese-nvidia`. As atualizações automáticas
-saem das Releases deste repositório e são assinadas pela chave de quem publica. Um fork que quiser as próprias
-atualizações gera o par com `AconteseNvidia.exe --gerar-chave <pasta>` e troca `REPO` e `CHAVE_PUBLICA` em
-`apps/acontese/src/atualizar.rs`.
+- `apps/victory`: o motor (`victory.exe`), com a linha de comando, o `play` e o `preload`.
+- `crates/victory-gpu`: os comandos e a memória da GPU do console traduzidos para o D3D12 do PC, o menu F1 e o
+  painel F3.
+- `crates/victory-shader`: a tradução dos shaders do console.
+- `crates/victory-loader`, `victory-hle` e `victory-pe`: rodam o executável do jogo e a API do sistema que ele chama.
+- `crates/victory-game`, `victory-formats`, `victory-pipeline` e `victory-core`: o que é específico do jogo, os
+  formatos, as conversões em cache e a base comum.
+- `apps/turbine`: o launcher.
 
 ## Usar
 
-1. Numa pasta qualquer (pode ser a do jogo), ponha o `AconteseNvidia.exe` e, dentro dela, o `victory.exe` em `engine\`.
-2. Abra o **AconteseNvidia** e vá em **INSTALAÇÃO**:
-   - **ESCOLHER PASTA**: a pasta do seu jogo (a que tem `game_scarlett_master.exe`). Se o launcher estiver dentro dela,
-     ele acha sozinho;
-   - **BAIXAR DA NVIDIA**: ~35 MB do repositório oficial (só os arquivos usados), conferidos pela assinatura;
-   - **PREPARAR SHADERS**: traduz os shaders antes de jogar (alguns minutos, uma vez por versão), com a porcentagem e o
-     tempo que falta.
-3. **INÍCIO** → **JOGAR**. Com o jogo aberto, o launcher fecha sozinho (fica aberto se o jogo cair logo ao abrir, para
-   mostrar o erro, ou se houver um download ou preparo em andamento).
+1. Ponha o `Turbine.exe` numa pasta qualquer (pode ser a do jogo) e, dentro dela, o `victory.exe` em `engine\`.
+2. Abra o **Turbine** e vá em **INSTALAÇÃO**:
+   - **ESCOLHER PASTA**: a pasta do jogo, a que tem `game_scarlett_master.exe`.
+   - **BAIXAR DA NVIDIA**: os arquivos oficiais do DLSS e da geração de quadros, conferidos pela assinatura.
+   - **PREPARAR SHADERS**: traduz os shaders antes de jogar.
+3. **INÍCIO → JOGAR**. No jogo, **F1** abre as configurações e **F3** mostra os números.
 
-- **No jogo**: **F1** abre as mesmas configurações do launcher; **SAVE AND RESTART NOW** reabre o jogo pelo launcher;
-  **F3** mostra o painel de números.
-- **No launcher**: mouse, teclado (setas, Enter, Esc) ou controle de Xbox (direcional, A, B, LB/RB).
-- **Arquivos**: tudo fica na pasta do launcher, que é portátil (mover ou copiar a pasta leva tudo junto):
-  - configuração da instalação: `AconteseNvidia.toml`, ao lado do exe (o que está dentro da pasta é guardado relativo
-    a ela);
-  - motor: `engine\victory.exe`;
-  - saves e logs: `acontese\dados\` (um log por partida e por preparo, em `acontese\dados\logs\`);
-  - cache de shaders: `acontese\cache\`;
-  - arquivos da NVIDIA: `acontese\nvidia\`;
-  - configurações (as mesmas do F1): `acontese\config\acontese.txt`.
-
-  Na **INSTALAÇÃO** cada uma pode ir para outra pasta (**ESCOLHER**). **TRAZER TUDO PARA A PASTA DO LAUNCHER** move
-  para cá o que estiver fora, com os shaders preparados e os saves. Quem vem da v0.2.2 ou anterior continua com as pastas
-  que já usava.
-
-## Atualizações
-
-Pelas [Releases](https://github.com/Rafa23xz/AconteseNvidia/releases) deste repositório no GitHub: o launcher confere a versão nova, baixa o pacote e só
-instala se a assinatura do pacote bater com a chave pública embutida nele. O launcher novo entra no lugar do exe e o
-motor no lugar do que o launcher usa. Os shaders preparados continuam valendo: o preparo é amarrado ao build do motor
-(a data de compilação gravada no exe), não à data do arquivo, e um motor igual nem é regravado.
+Tudo fica na pasta do launcher:
+- a configuração da instalação: `Turbine.toml`;
+- o motor: `engine\victory.exe`;
+- saves, logs, cache de shaders, arquivos da NVIDIA e as configurações do F1: em `turbine\`.
 
 ## Créditos
 
-Este fork é feito do trabalho de muita gente; o histórico do Git está inteiro.
+O Turbine é feito do trabalho de muita gente. O histórico do Git está inteiro.
 
-- **[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**, de trustno1-coder: a base deste fork, com o
-  DLSS, a geração de quadros, o menu F1, o painel F3 e tudo o que o README dele conta
-  ([docs/README-VIctory-NVIDIA.md](docs/README-VIctory-NVIDIA.md)). Por ele vêm:
-  - **[foxhound](https://github.com/readmet3xt-lab/foxhound)**, de readmet3xt-lab: a base do VIctory-NVIDIA desde
-    2026-11-26 ([docs/README-foxhound.md](docs/README-foxhound.md));
+- **[AconteseNvidia](https://github.com/Rafa23xz/AconteseNvidia)**, de Rafa23xz (VIctory Brasil): o launcher de que o
+  do Turbine nasceu e o pacote da thread de envio.
+- **[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**, de trustno1-coder: o motor, com o DLSS, a
+  geração de quadros, o menu F1 e o painel F3. Por ele vêm:
+  - **[foxhound](https://github.com/readmet3xt-lab/foxhound)**, de readmet3xt-lab
+    ([docs/README-foxhound.md](docs/README-foxhound.md));
   - **[VIctory](https://github.com/Marvisak/VIctory)**, de Marvisak e contribuidores: o carregador, os serviços do
     runtime, o back end Direct3D 12 e o recompilador de shaders;
+  - a pilha de memória de skornuta
+    ([skornuta/victory-memory-stack](https://github.com/skornuta/victory-memory-stack));
+  - o mouse e teclado de ItsMK1 (ItsMK1/VIctory-MnK-patches);
   - **[fxceless/victory-fork](https://github.com/fxceless/victory-fork)**
     ([docs/README-fxceless.md](docs/README-fxceless.md)),
     **[avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX)**,
     **[codec-d/cool_fox](https://github.com/codec-d/cool_fox)**, **[DexNom/VIctory](https://github.com/DexNom/VIctory)**,
     **[Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)** e os outros que o README do
     foxhound cita;
-  - Leonida, Kelvaroq, Neptune e o [XCL](https://github.com/ivall/xcl), de ivall: projetos que o VIctory-NVIDIA
-    comparou e dos quais trouxe o que aprendeu. O carregador traz código portado do XCL (ver Licença);
-  - quem mandou pull requests ao VIctory-NVIDIA: esse trabalho está no histórico.
-- **VIctory Brasil**: o launcher AconteseNvidia e o pacote da thread de envio.
+  - Leonida, Kelvaroq, Neptune e o [XCL](https://github.com/ivall/xcl), de ivall. O carregador traz código portado do
+    XCL (ver Licença).
 - O NVIDIA Streamline, o DLSS e o Reflex são da NVIDIA, sob as licenças dela, e são baixados direto do repositório
   oficial.
-- Boa parte do código, aqui e no VIctory-NVIDIA, foi escrita com [Claude Code](https://claude.com/claude-code).
+- Boa parte do código foi escrita com [Claude Code](https://claude.com/claude-code).
 
 ## Licença
 
-GPL-3.0-or-later ([LICENSE](LICENSE)), como o VIctory, o foxhound e o VIctory-NVIDIA. O único arquivo fora dessa
-licença está indicado em [docs/asset-policy.md](docs/asset-policy.md). O carregador traz código portado do
-[XCL](https://github.com/ivall/xcl) (GPL-2.0-only), declarado no cabeçalho de
+GPL-3.0-or-later ([LICENSE](LICENSE)), como o VIctory, o foxhound, o VIctory-NVIDIA e o AconteseNvidia. O único
+arquivo fora dessa licença está indicado em [docs/asset-policy.md](docs/asset-policy.md). O carregador traz código
+portado do [XCL](https://github.com/ivall/xcl) (GPL-2.0-only), declarado no cabeçalho de
 `crates/victory-loader/src/console_insn.rs` e `console_insn_decode.rs`.
 
-O AconteseNvidia não é afiliado à Rockstar Games, à Take-Two, à Microsoft nem à NVIDIA. Todas as marcas pertencem aos
-seus donos.
+O Turbine não é afiliado à Rockstar Games, à Take-Two, à Microsoft nem à NVIDIA. Todas as marcas pertencem aos seus
+donos.

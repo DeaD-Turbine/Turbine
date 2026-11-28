@@ -5,7 +5,7 @@ use std::os::raw::c_void;
 
 use windows_sys::Win32::Networking::WinHttp::*;
 
-const AGENT: &str = "AconteseNvidia";
+const AGENT: &str = "Turbine";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()

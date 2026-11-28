@@ -117,7 +117,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn pasta(nome: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("acontese-mover-{nome}-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("turbine-mover-{nome}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
@@ -126,20 +126,20 @@ mod tests {
     fn cache_falso(em: &Path) {
         std::fs::create_dir_all(em.join("shaders").join("ab")).unwrap();
         std::fs::write(em.join("shaders").join("ab").join("1"), vec![7u8; 5000]).unwrap();
-        std::fs::write(em.join("acontese-preparo.txt"), "motor=pe 1 2\nshaders=1\n").unwrap();
+        std::fs::write(em.join("turbine-preparo.txt"), "motor=pe 1 2\nshaders=1\n").unwrap();
     }
 
     /// Copiando (como entre unidades): tudo chega com o mesmo conteúdo, a origem some e o andamento chega ao total.
     #[test]
     fn move_copiando_e_apaga_a_origem() {
         let base = pasta("copia");
-        let (de, para) = (base.join("E").join("cache"), base.join("G").join("acontese").join("cache"));
+        let (de, para) = (base.join("E").join("cache"), base.join("G").join("turbine").join("cache"));
         cache_falso(&de);
         let mut ultimo = (0, 0);
         mover_pasta_com(&de, &para, false, &mut |f, t| ultimo = (f, t)).unwrap();
         assert!(!de.exists());
         assert_eq!(std::fs::read(para.join("shaders").join("ab").join("1")).unwrap(), vec![7u8; 5000]);
-        assert!(para.join("acontese-preparo.txt").is_file());
+        assert!(para.join("turbine-preparo.txt").is_file());
         assert_eq!(ultimo.0, ultimo.1);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -151,7 +151,7 @@ mod tests {
         let (de, para) = (base.join("velho"), base.join("novo").join("dados"));
         cache_falso(&de);
         mover_pasta(&de, &para, &mut |_, _| {}).unwrap();
-        assert!(!de.exists() && para.join("acontese-preparo.txt").is_file());
+        assert!(!de.exists() && para.join("turbine-preparo.txt").is_file());
         // Já no lugar, ou sem origem: nada a fazer.
         mover_pasta(&para, &para, &mut |_, _| {}).unwrap();
         mover_pasta(&base.join("nao-existe"), &base.join("x"), &mut |_, _| {}).unwrap();
@@ -159,14 +159,14 @@ mod tests {
         let outro = base.join("outro");
         cache_falso(&outro);
         assert!(mover_pasta(&outro, &para, &mut |_, _| {}).is_err());
-        assert!(outro.join("acontese-preparo.txt").is_file());
+        assert!(outro.join("turbine-preparo.txt").is_file());
         // Uma dentro da outra: recusa.
         assert!(mover_pasta(&outro, &outro.join("dentro"), &mut |_, _| {}).is_err());
         // O arquivo do F1.
-        let f1 = base.join("config").join("acontese.txt");
+        let f1 = base.join("config").join("turbine.txt");
         std::fs::create_dir_all(f1.parent().unwrap()).unwrap();
         std::fs::write(&f1, "VICTORY_DLSS=quality\r\n").unwrap();
-        let novo_f1 = base.join("novo").join("config").join("acontese.txt");
+        let novo_f1 = base.join("novo").join("config").join("turbine.txt");
         mover_arquivo(&f1, &novo_f1).unwrap();
         assert!(!f1.exists() && novo_f1.is_file());
         // A pasta que ficou vazia sai; a que tem algo dentro fica.

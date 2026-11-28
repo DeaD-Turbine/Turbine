@@ -1,14 +1,14 @@
-﻿# Monta o pacote de uma Release do AconteseNvidia: AconteseNvidia.exe + engine\victory.exe num zip, e a assinatura
+﻿# Monta o pacote de uma Release do Turbine: Turbine.exe + engine\victory.exe num zip, e a assinatura
 # (.zip.sig) feita com a chave privada de quem publica. A chave privada nunca vai para o repositório.
 #
-# Uso (depois de `cargo build --release -p victory -p acontese`):
-#   powershell -ExecutionPolicy Bypass -File scripts\empacotar-acontese.ps1 -Chave <acontese-chave-privada.bin>
-# Saem dist\AconteseNvidia-v<versão>.zip e .zip.sig: suba os dois numa Release com a tag v<versão>.
-# A primeira vez, crie as chaves com `AconteseNvidia.exe --gerar-chave <pasta fora do repositório>` e ponha o conteúdo
-# de acontese-chave-publica.txt em CHAVE_PUBLICA (apps/acontese/src/atualizar.rs) antes de compilar.
+# Uso (depois de `cargo build --release -p victory -p turbine`):
+#   powershell -ExecutionPolicy Bypass -File scripts\empacotar-turbine.ps1 -Chave <turbine-chave-privada.bin>
+# Saem dist\Turbine-v<versão>.zip e .zip.sig: suba os dois numa Release com a tag v<versão>.
+# A primeira vez, crie as chaves com `Turbine.exe --gerar-chave <pasta fora do repositório>` e ponha o conteúdo
+# de turbine-chave-publica.txt em CHAVE_PUBLICA (apps/turbine/src/atualizar.rs) antes de compilar.
 param(
     [Parameter(Mandatory = $true)] [string]$Chave,
-    [string]$Launcher = 'target\release\AconteseNvidia.exe',
+    [string]$Launcher = 'target\release\Turbine.exe',
     [string]$Motor = 'target\release\victory.exe',
     [string]$Saida = 'dist',
     [string]$Versao = ''
@@ -17,8 +17,8 @@ $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent $PSScriptRoot
 
 if (-not $Versao) {
-    $linha = Select-String -Path (Join-Path $raiz 'apps\acontese\Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
-    if (-not $linha) { throw 'não achei a versão em apps\acontese\Cargo.toml' }
+    $linha = Select-String -Path (Join-Path $raiz 'apps\turbine\Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if (-not $linha) { throw 'não achei a versão em apps\turbine\Cargo.toml' }
     $Versao = $linha.Matches[0].Groups[1].Value
 }
 foreach ($arquivo in @($Launcher, $Motor, $Chave)) {
@@ -30,7 +30,7 @@ $Chave = (Resolve-Path -LiteralPath $Chave).Path
 
 New-Item -ItemType Directory -Force $Saida | Out-Null
 $Saida = (Resolve-Path -LiteralPath $Saida).Path
-$zip = Join-Path $Saida "AconteseNvidia-v$Versao.zip"
+$zip = Join-Path $Saida "Turbine-v$Versao.zip"
 $sig = "$zip.sig"
 foreach ($velho in @($zip, $sig, "$sig.erro.txt")) { if (Test-Path -LiteralPath $velho) { Remove-Item -LiteralPath $velho } }
 
@@ -40,18 +40,18 @@ foreach ($velho in @($zip, $sig, "$sig.erro.txt")) { if (Test-Path -LiteralPath 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $leiame = @"
-AconteseNvidia v$Versao
-https://github.com/Rafa23xz/AconteseNvidia
+Turbine v$Versao
+https://github.com/Rafa23xz/Turbine
 
 1. Extraia TUDO deste zip numa pasta sua, que pode ser a do jogo (botão direito no zip >
    Extrair Tudo). Ficam:
-     AconteseNvidia.exe       o launcher
+     Turbine.exe       o launcher
      engine\victory.exe       o motor (fica nesta pasta engine, ao lado do launcher)
-2. Abra o AconteseNvidia.exe e vá em INSTALAÇÃO: escolha a pasta do seu jogo (se o launcher
+2. Abra o Turbine.exe e vá em INSTALAÇÃO: escolha a pasta do seu jogo (se o launcher
    estiver dentro dela, ele acha sozinho), baixe os arquivos da NVIDIA e prepare os shaders.
 3. INÍCIO > JOGAR. Com o jogo aberto, o launcher fecha sozinho.
 
-Tudo fica nesta pasta: a configuração (AconteseNvidia.toml) e, em acontese\, os saves e logs,
+Tudo fica nesta pasta: a configuração (Turbine.toml) e, em turbine\, os saves e logs,
 o cache de shaders, os arquivos da NVIDIA e as configurações do F1. A pasta é portátil: pode
 mover ou copiar. Na INSTALAÇÃO dá para escolher outra pasta para cada coisa.
 
@@ -60,7 +60,7 @@ ele está): ele baixa das Releases do GitHub e confere a assinatura. As próxima
 pelo botão ATUALIZAR, com o launcher e o motor, sem perder os shaders preparados.
 
 Código aberto: o motor e o launcher são GPL. O código desta versão (o mesmo destes exes) fica em
-https://github.com/Rafa23xz/AconteseNvidia/tree/v$Versao e no "Source code" da Release. O
+https://github.com/Rafa23xz/Turbine/tree/v$Versao e no "Source code" da Release. O
 launcher o abre em ATUALIZAÇÕES > CÓDIGO ABERTO. Para testar um motor seu, em INSTALAÇÃO > MOTOR
 > ESCOLHER PASTA, aponte para a pasta do seu victory.exe.
 
@@ -70,7 +70,7 @@ Nada do jogo vem neste pacote.
 $arquivo = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
     $nivel = [System.IO.Compression.CompressionLevel]::Optimal
-    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arquivo, $Launcher, 'AconteseNvidia.exe', $nivel)
+    [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arquivo, $Launcher, 'Turbine.exe', $nivel)
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arquivo, $Motor, 'engine/victory.exe', $nivel)
     $escritor = New-Object System.IO.StreamWriter(($arquivo.CreateEntry('LEIA-ME.txt', $nivel).Open()), (New-Object System.Text.UTF8Encoding($true)))
     $escritor.Write($leiame)

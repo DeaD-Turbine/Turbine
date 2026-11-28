@@ -62,8 +62,8 @@ pub const GROUPS: &[Group] = &[
         Item { var: "VICTORY_EARLY_DEPTH", label: "TESTE DE PROFUNDIDADE ANTECIPADO", help: "", values: ON_OFF },
     ] },
     Group { name: "MOTOR", items: &[
-        Item { var: "VICTORY_LAND_ASIDE", label: "POUSO FORA DO ENVIO (NOSSO)", help: "Pacote da thread de envio do VIctory Brasil.", values: ON_OFF },
-        Item { var: "VICTORY_LIST_CLOSED_POOL", label: "LISTAS FECHADAS ANTES (NOSSO)", help: "Pacote da thread de envio do VIctory Brasil.", values: ON_OFF },
+        Item { var: "VICTORY_LAND_ASIDE", label: "POUSO FORA DO ENVIO", help: "Do pacote da thread de envio do VIctory Brasil.", values: ON_OFF },
+        Item { var: "VICTORY_LIST_CLOSED_POOL", label: "LISTAS FECHADAS ANTES", help: "Do pacote da thread de envio do VIctory Brasil.", values: ON_OFF },
         Item { var: "VICTORY_WC_NO_BACK", label: "PULAR CÓPIAS DE VOLTA GRANDES", help: "", values: ON_OFF },
         Item { var: "VICTORY_SOFT_VIEWS", label: "VIEWS LEVES (SEM TRAVAR NOS CORTES)", help: "", values: &[("copies", "LIGADO"), ("", "DESLIGADO")] },
         Item { var: "VICTORY_TEXTURE_NO_WAIT", label: "TEXTURAS SEM ESPERA", help: "", values: ON_OFF },

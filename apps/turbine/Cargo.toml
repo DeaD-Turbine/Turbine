@@ -1,15 +1,15 @@
 [package]
-name = "acontese"
-description = "AconteseNvidia: launcher, instalador e configurações do VIctory (fusão trustno1 + nosso pacote)"
+name = "turbine"
+description = "Turbine: launcher, instalador e configurações do motor VIctory para NVIDIA RTX"
 # A versão do launcher é a da Release (tag vX.Y.Z): a atualização automática compara por ela.
-version = "0.2.4"
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "AconteseNvidia"
+name = "Turbine"
 path = "src/main.rs"
 
 # A tela é Win32 + Direct2D/DirectWrite/WIC pelo crate `windows` (sem navegador e sem crate nova).

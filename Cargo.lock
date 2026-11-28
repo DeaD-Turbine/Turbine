@@ -3,19 +3,6 @@
 version = 4
 
 [[package]]
-name = "acontese"
-version = "0.2.4"
-dependencies = [
- "serde",
- "serde_json",
- "toml",
- "windows",
- "windows-numerics",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -640,6 +627,19 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
+]
+
+[[package]]
+name = "turbine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+ "windows",
+ "windows-numerics",
+ "windows-sys",
+ "zlib-rs",
 ]
 
 [[package]]

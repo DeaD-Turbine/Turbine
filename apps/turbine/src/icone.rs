@@ -1,7 +1,7 @@
 //! O ícone com o "VI" da cópia do usuário e os atalhos. O emblema é recortado, em tempo de execução, da tela de abertura
-//! do pacote do Xbox (`xbs_splash.png`) na pasta do jogo dele e gravado em `acontese\icone-vi.ico`, na pasta do launcher;
+//! do pacote do Xbox (`xbs_splash.png`) na pasta do jogo dele e gravado em `turbine\icone-vi.ico`, na pasta do launcher;
 //! nunca vai no launcher nem no repositório. É o ícone da janela (barra de tarefas) e dos atalhos. O ícone do .exe é a
-//! marca original (`assets/acontese.ico`, `build.rs`).
+//! marca original (`assets/turbine.ico`, `build.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ use crate::config;
 /// Os tamanhos do ícone (o Windows escolhe o mais perto do que precisa).
 const TAMANHOS: [u32; 6] = [256, 64, 48, 32, 24, 16];
 
-const NOME_DO_ATALHO: &str = "AconteseNvidia.lnk";
+const NOME_DO_ATALHO: &str = "Turbine.lnk";
 
 fn texto(p: &Path) -> HSTRING {
     HSTRING::from(p.to_string_lossy().as_ref())
@@ -52,7 +52,7 @@ fn falhou() -> windows::core::Error {
 
 fn gerar(arte: &Path, destino: &Path) -> windows::core::Result<()> {
     // A pasta antes de tudo: cada tamanho passa por um PNG gravado ao lado do destino (`png`), e numa instalação nova a
-    // pasta `acontese` ainda não existe.
+    // pasta `turbine` ainda não existe.
     if let Some(p) = destino.parent() {
         std::fs::create_dir_all(p).map_err(|_| falhou())?;
     }
@@ -144,7 +144,7 @@ pub fn tem_atalho() -> bool {
     pasta_conhecida(&FOLDERID_Desktop).is_some_and(|p| p.join(NOME_DO_ATALHO).is_file())
 }
 
-/// Cria (ou refaz) o atalho "AconteseNvidia" na área de trabalho e no Menu Iniciar, com o ícone VI da cópia do usuário
+/// Cria (ou refaz) o atalho "Turbine" na área de trabalho e no Menu Iniciar, com o ícone VI da cópia do usuário
 /// (ou o do exe). Volta onde ficaram.
 pub fn criar_atalhos(exe: &Path, icone: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     let mut feitos = Vec::new();
@@ -155,7 +155,7 @@ pub fn criar_atalhos(exe: &Path, icone: Option<&Path>) -> Result<Vec<PathBuf>, S
     Ok(feitos)
 }
 
-/// O atalho `AconteseNvidia.lnk` em `base`, abrindo `exe` (na pasta dele) com o ícone `icone` (ou o do exe).
+/// O atalho `Turbine.lnk` em `base`, abrindo `exe` (na pasta dele) com o ícone `icone` (ou o do exe).
 fn criar_atalho_em(base: &Path, exe: &Path, icone: Option<&Path>) -> Result<PathBuf, String> {
     let lnk = base.join(NOME_DO_ATALHO);
     // SAFETY: objetos COM nossos, na thread de quem chama (a da janela é STA, iniciada no `ui::run`).
@@ -165,7 +165,7 @@ fn criar_atalho_em(base: &Path, exe: &Path, icone: Option<&Path>) -> Result<Path
         if let Some(dir) = exe.parent() {
             let _ = link.SetWorkingDirectory(&texto(dir));
         }
-        let _ = link.SetDescription(&HSTRING::from("AconteseNvidia: o launcher do VIctory"));
+        let _ = link.SetDescription(&HSTRING::from("Turbine: o launcher do VIctory"));
         let _ = link.SetIconLocation(&texto(icone.unwrap_or(exe)), 0);
         let arquivo: IPersistFile = link.cast().map_err(|e| e.to_string())?;
         arquivo.Save(&texto(&lnk), true).map_err(|e| format!("não deu para gravar {}: {e}", lnk.display()))?;
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn atalho_numa_pasta() {
         com();
-        let pasta = std::env::temp_dir().join(format!("acontese-atalho-{}", std::process::id()));
+        let pasta = std::env::temp_dir().join(format!("turbine-atalho-{}", std::process::id()));
         std::fs::create_dir_all(&pasta).unwrap();
         let exe = std::env::current_exe().unwrap();
         let lnk = criar_atalho_em(&pasta, &exe, None).unwrap();
@@ -195,23 +195,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&pasta);
     }
 
-    /// O VI da cópia em `ACONTESE_JOGO` e, se `ACONTESE_ATALHO_PASTA` existir, um atalho com ele lá (para conferir).
+    /// O VI da cópia em `TURBINE_JOGO` e, se `TURBINE_ATALHO_PASTA` existir, um atalho com ele lá (para conferir).
     #[test]
     #[ignore]
     fn vi_da_copia_e_atalho() {
         com();
-        let jogo = std::env::var("ACONTESE_JOGO").expect("ACONTESE_JOGO=<pasta do jogo>");
+        let jogo = std::env::var("TURBINE_JOGO").expect("TURBINE_JOGO=<pasta do jogo>");
         let ico = do_jogo(&jogo).expect("o .ico com o VI");
         let dados = std::fs::read(&ico).unwrap();
         assert_eq!(&dados[..6], &[0, 0, 1, 0, 6, 0], "6 tamanhos");
         println!("ICO={}", ico.display());
-        if let Ok(pasta) = std::env::var("ACONTESE_ATALHO_PASTA") {
+        if let Ok(pasta) = std::env::var("TURBINE_ATALHO_PASTA") {
             let lnk = criar_atalho_em(std::path::Path::new(&pasta), &std::env::current_exe().unwrap(), Some(&ico)).unwrap();
             println!("LNK={}", lnk.display());
         }
     }
 
-    /// Numa instalação nova a pasta `acontese` ainda não existe: o .ico tem que sair mesmo assim (na v0.2.3 não saía,
+    /// Numa instalação nova a pasta `turbine` ainda não existe: o .ico tem que sair mesmo assim (na v0.2.3 não saía,
     /// porque cada tamanho passa por um PNG gravado ao lado do destino antes de a pasta ser criada).
     #[test]
     fn vi_numa_pasta_que_ainda_nao_existe() {
@@ -221,7 +221,7 @@ mod tests {
         };
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
         com();
-        let base = std::env::temp_dir().join(format!("acontese-vi-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("turbine-vi-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let arte = base.join("xbs_splash.png");
@@ -235,7 +235,7 @@ mod tests {
             let dados = super::png(&wic, &conv, 256, &base.join("arte.png")).unwrap();
             std::fs::write(&arte, dados).unwrap();
         }
-        let destino = base.join("instalacao").join("acontese").join("icone-vi.ico");
+        let destino = base.join("instalacao").join("turbine").join("icone-vi.ico");
         super::gerar(&arte, &destino).unwrap();
         let ico = std::fs::read(&destino).unwrap();
         assert_eq!(&ico[..6], &[0, 0, 1, 0, 6, 0], "6 tamanhos");

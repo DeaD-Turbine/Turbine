@@ -245,7 +245,7 @@ pub fn play(cfg: &Launcher) -> Result<String, String> {
     let logs = Path::new(&cfg.data_dir).join("logs");
     std::fs::create_dir_all(&logs).map_err(|e| format!("não deu para criar {}: {e}", logs.display()))?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let log_path = logs.join(format!("acontese-{stamp}.log"));
+    let log_path = logs.join(format!("turbine-{stamp}.log"));
     let log = std::fs::File::create(&log_path).map_err(|e| format!("não deu para criar o log: {e}"))?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(engine);

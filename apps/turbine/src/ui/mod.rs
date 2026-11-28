@@ -1,4 +1,4 @@
-//! A janela nativa do AconteseNvidia: Win32 + Direct2D, sem navegador. Mouse, teclado e controle de Xbox (XInput).
+//! A janela nativa do Turbine: Win32 + Direct2D, sem navegador. Mouse, teclado e controle de Xbox (XInput).
 //! O funcionamento (instalação, arquivos da NVIDIA, preparo dos shaders, configurações do F1 e o jogo) é o mesmo de
 //! sempre (`install`, `launch`, `settings`); aqui fica só a tela.
 
@@ -332,7 +332,7 @@ unsafe fn criar_janela() -> windows::core::Result<HWND> {
     // SAFETY: classe e janela nossas; os textos são estáticos.
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        let classe = w!("AconteseNvidia.Janela");
+        let classe = w!("Turbine.Janela");
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -350,7 +350,7 @@ unsafe fn criar_janela() -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             classe,
-            w!("AconteseNvidia"),
+            w!("Turbine"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -512,7 +512,7 @@ unsafe extern "system" fn janela(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                         "mover" => "Os arquivos estão sendo movidos para a pasta do launcher. Fechar agora interrompe: a origem só é apagada depois que tudo foi copiado, então nada se perde, mas a pasta em andamento fica no lugar antigo.\n\nFechar mesmo?",
                         _ => "O download da NVIDIA está em andamento. Fechar agora o interrompe.\n\nFechar mesmo?",
                     };
-                    let r = MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("AconteseNvidia"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+                    let r = MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("Turbine"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
                     if r != IDYES {
                         return LRESULT(0);
                     }
@@ -607,7 +607,7 @@ fn modal(hwnd: HWND, m: Modal) {
                 Campo::Dados => "Escolha a pasta dos dados (saves e logs)",
                 Campo::Cache => "Escolha a pasta do cache de shaders",
                 Campo::Nvidia => "Escolha a pasta dos arquivos da NVIDIA",
-                Campo::Config => "Escolha a pasta das configurações (o arquivo acontese.txt, o mesmo do F1)",
+                Campo::Config => "Escolha a pasta das configurações (o arquivo turbine.txt, o mesmo do F1)",
             };
             if let Some(pasta) = dialog::pick_folder(dono, titulo) {
                 com_app(|a| {
@@ -616,7 +616,7 @@ fn modal(hwnd: HWND, m: Modal) {
                             Campo::Dados => c.data_dir = pasta,
                             Campo::Cache => c.cache_dir = pasta,
                             Campo::Nvidia => c.nvidia_dir = pasta,
-                            Campo::Config => c.menu_file = Path::new(&pasta).join("acontese.txt").to_string_lossy().into_owned(),
+                            Campo::Config => c.menu_file = Path::new(&pasta).join("turbine.txt").to_string_lossy().into_owned(),
                         },
                         "Pasta salva.",
                     )
@@ -636,7 +636,7 @@ fn modal(hwnd: HWND, m: Modal) {
                 .map(|(nome, de, para, _)| format!("• {nome}: {} → {}", de.display(), para.display()))
                 .collect();
             let texto = if fora.is_empty() {
-                format!("Tudo passa a usar a pasta do launcher:\n{}\n\nNão há nada fora dela para mover.", config::exe_dir().join("acontese").display())
+                format!("Tudo passa a usar a pasta do launcher:\n{}\n\nNão há nada fora dela para mover.", config::exe_dir().join("turbine").display())
             } else {
                 format!(
                     "Mover para a pasta do launcher, com tudo o que tem dentro (shaders preparados, saves, NVIDIA e configurações):\n\n{}\n\nEntre unidades diferentes pode levar alguns minutos. O jogo precisa estar fechado. Mover agora?",
@@ -644,7 +644,7 @@ fn modal(hwnd: HWND, m: Modal) {
                 )
             };
             // SAFETY: caixa de mensagem da nossa janela, com o `App` livre.
-            let r = unsafe { MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("AconteseNvidia"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
+            let r = unsafe { MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("Turbine"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
             if r == IDYES {
                 com_app(|a| a.comecar_tarefa("mover"));
             }
@@ -1104,7 +1104,7 @@ impl App {
             }
             let titulo = match nome {
                 "nvidia" => "Baixando os arquivos oficiais da NVIDIA",
-                "atualizar" => "Atualizando o AconteseNvidia",
+                "atualizar" => "Atualizando o Turbine",
                 "motor" => "Baixando o motor do GitHub",
                 "mover" => "Trazendo tudo para a pasta do launcher",
                 _ => "Preparando os shaders",

@@ -1,22 +1,23 @@
 //! Atualização automática pelas Releases do GitHub. O launcher confere a última Release do repositório, baixa o pacote
-//! (um zip com `AconteseNvidia.exe` e `engine/victory.exe`) e a assinatura dele, confere a assinatura (ECDSA P-256 sobre
+//! (um zip com `Turbine.exe` e `engine/victory.exe`) e a assinatura dele, confere a assinatura (ECDSA P-256 sobre
 //! o SHA-256 do zip, pela CNG do Windows, com a chave pública embutida aqui) e só então troca os arquivos. A chave
 //! privada fica só com quem publica: `--gerar-chave` cria o par e `--assinar` assina o pacote
-//! (`scripts/empacotar-acontese.ps1`).
+//! (`scripts/empacotar-turbine.ps1`).
 
 use std::path::{Path, PathBuf};
 
 use crate::{config, install, launch, net};
 
-/// O repositório das Releases.
-pub const REPO: &str = "Rafa23xz/AconteseNvidia";
+/// O repositório das Releases (`dono/nome` no GitHub).
+/// Vazio: o Turbine ainda não tem repositório próprio com Releases; o launcher não procura nem instala versão nova.
+pub const REPO: &str = "";
 
 /// A chave pública que confere os pacotes (`BCRYPT_ECCPUBLIC_BLOB` da P-256, em hex: "ECS1", 32, X, Y), criada com
-/// `--gerar-chave` em 28/11/2026. Vazia: não configurada; o launcher só avisaria da versão nova, sem instalar nada.
-const CHAVE_PUBLICA: &str = "4543533120000000b626cb1c8e83567562622194c643db9197cceebbe640c38e55f3c927eb9971affbe3f432d67ea6fb32a988c8966624a852e165dfd2aeacdef187cb01d4edb916";
+/// `--gerar-chave` por quem publica as Releases do Turbine. Vazia: não configurada; o launcher só avisaria da versão nova, sem instalar nada.
+const CHAVE_PUBLICA: &str = "";
 
 /// O que um pacote pode trazer; nada fora disso é instalado.
-const ARQUIVOS: [&str; 2] = ["AconteseNvidia.exe", "engine/victory.exe"];
+const ARQUIVOS: [&str; 2] = ["Turbine.exe", "engine/victory.exe"];
 
 /// Uma Release mais nova que esta versão.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +29,11 @@ pub struct Versao {
     pub pacote: Option<(String, u64)>,
     /// A assinatura do zip (`.zip.sig`).
     pub assinatura: Option<String>,
+}
+
+/// Se o Turbine já tem repositório próprio no GitHub ([`REPO`]): sem ele, nada é procurado nem baixado.
+pub fn tem_repo() -> bool {
+    !REPO.is_empty()
 }
 
 pub fn versao_atual() -> &'static str {
@@ -76,6 +82,9 @@ pub fn procurar() -> Result<Option<Versao>, String> {
 
 /// A última Release do GitHub, qualquer que seja a versão (`None`: nenhuma Release ainda).
 fn ultima_release() -> Result<Option<Versao>, String> {
+    if !tem_repo() {
+        return Err("o Turbine ainda não tem repositório próprio no GitHub: atualizações desligadas".to_owned());
+    }
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let r = net::get(&url, None, true, &mut |_| {})?;
     match r.status {
@@ -95,9 +104,9 @@ fn ultima_release() -> Result<Option<Versao>, String> {
     for a in v["assets"].as_array().into_iter().flatten() {
         let nome = a["name"].as_str().unwrap_or_default();
         let url = a["browser_download_url"].as_str().unwrap_or_default().to_owned();
-        if nome.starts_with("AconteseNvidia") && nome.ends_with(".zip") {
+        if nome.starts_with("Turbine") && nome.ends_with(".zip") {
             versao.pacote = Some((url, a["size"].as_u64().unwrap_or(0)));
-        } else if nome.starts_with("AconteseNvidia") && nome.ends_with(".zip.sig") {
+        } else if nome.starts_with("Turbine") && nome.ends_with(".zip.sig") {
             versao.assinatura = Some(url);
         }
     }
@@ -162,7 +171,7 @@ pub fn instalar(v: &Versao, motor: &Path, progresso: &mut dyn FnMut(u64, u64, &s
     let novos: Vec<(PathBuf, Vec<u8>)> = baixar_conferido(v, progresso)?
         .into_iter()
         .filter_map(|(nome, dados)| match nome.as_str() {
-            "AconteseNvidia.exe" => Some((launcher.clone(), dados)),
+            "Turbine.exe" => Some((launcher.clone(), dados)),
             "engine/victory.exe" if !motor.as_os_str().is_empty() => Some((motor.to_path_buf(), dados)),
             _ => None,
         })
@@ -251,12 +260,12 @@ pub fn verificar(dados: &[u8], assinatura: &[u8], publica: &[u8]) -> bool {
     cng::sha256(dados).is_ok_and(|h| cng::verificar(publica, &h, assinatura))
 }
 
-/// `--gerar-chave <pasta>`: cria o par. A privada vai para `<pasta>\acontese-chave-privada.bin` (guarde com cuidado,
-/// fora do repositório e com cópia: sem ela não sai atualização) e a pública para `acontese-chave-publica.txt` (essa
+/// `--gerar-chave <pasta>`: cria o par. A privada vai para `<pasta>\turbine-chave-privada.bin` (guarde com cuidado,
+/// fora do repositório e com cópia: sem ela não sai atualização) e a pública para `turbine-chave-publica.txt` (essa
 /// vai no código, em `CHAVE_PUBLICA`). Nunca sobrescreve uma chave que já existe.
 pub fn gerar_chave(pasta: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let privada = pasta.join("acontese-chave-privada.bin");
-    let publica = pasta.join("acontese-chave-publica.txt");
+    let privada = pasta.join("turbine-chave-privada.bin");
+    let publica = pasta.join("turbine-chave-publica.txt");
     if privada.exists() {
         return Err(format!("já existe {}: não sobrescrevo uma chave", privada.display()));
     }
@@ -417,7 +426,7 @@ mod tests {
     /// trocado, e o anterior fica como `.velho` até a próxima abertura.
     #[test]
     fn trocar_nao_mexe_no_que_e_igual() {
-        let p = std::env::temp_dir().join(format!("acontese-trocar-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("turbine-trocar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         let (igual, outro) = (p.join("victory.exe"), p.join("engine").join("outro.exe"));
@@ -435,11 +444,11 @@ mod tests {
     }
 
     /// De ponta a ponta contra a Release publicada: acha a última, baixa, confere a assinatura e põe só o motor em
-    /// `ACONTESE_MOTOR_DESTINO` (o motor de verdade tem 11 MB e começa com "MZ").
+    /// `TURBINE_MOTOR_DESTINO` (o motor de verdade tem 11 MB e começa com "MZ").
     #[test]
     #[ignore]
     fn baixa_o_motor_da_release() {
-        let destino = std::path::PathBuf::from(std::env::var("ACONTESE_MOTOR_DESTINO").expect("ACONTESE_MOTOR_DESTINO"));
+        let destino = std::path::PathBuf::from(std::env::var("TURBINE_MOTOR_DESTINO").expect("TURBINE_MOTOR_DESTINO"));
         let tag = super::baixar_motor(&destino, &mut |_, _, _| {}).unwrap();
         let motor = std::fs::read(&destino).unwrap();
         assert_eq!(&motor[..2], b"MZ");
@@ -450,6 +459,11 @@ mod tests {
     /// A chave embutida é uma pública P-256 da CNG: "ECS1" (0x31534345), 32 bytes por coordenada, X e Y.
     #[test]
     fn chave_embutida_valida() {
+        // Sem chave ainda (sem Releases próprias): nada a conferir, e o launcher não instala nada.
+        if CHAVE_PUBLICA.is_empty() {
+            assert!(!super::configurada());
+            return;
+        }
         let bloco = de_hex(CHAVE_PUBLICA).expect("CHAVE_PUBLICA em hex");
         assert_eq!(bloco.len(), 8 + 32 + 32);
         assert_eq!(&bloco[..8], &[0x45, 0x43, 0x53, 0x31, 0x20, 0, 0, 0]);
@@ -460,11 +474,11 @@ mod tests {
     /// O caminho de quem publica, em arquivos: gerar as chaves, assinar um pacote e conferir com a pública salva.
     #[test]
     fn chaves_e_assinatura_em_arquivos() {
-        let pasta = std::env::temp_dir().join(format!("acontese-chaves-{}", std::process::id()));
+        let pasta = std::env::temp_dir().join(format!("turbine-chaves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&pasta);
         let (privada, publica) = gerar_chave(&pasta).unwrap();
         assert!(gerar_chave(&pasta).is_err(), "não sobrescreve uma chave que já existe");
-        let zip = pasta.join("AconteseNvidia-v9.9.9.zip");
+        let zip = pasta.join("Turbine-v9.9.9.zip");
         std::fs::write(&zip, b"pacote de teste").unwrap();
         let sig = assinar_pacote(&zip, &privada).unwrap();
         let assinatura = de_hex(&std::fs::read_to_string(&sig).unwrap()).unwrap();
@@ -497,11 +511,11 @@ mod tests {
     fn assinatura_da_cng() {
         let (privada, publica) = cng::gerar().unwrap();
         let (_, outra) = cng::gerar().unwrap();
-        let pacote = b"AconteseNvidia v0.2.0".to_vec();
+        let pacote = b"Turbine v0.2.0".to_vec();
         let assinatura = cng::assinar(&privada, &cng::sha256(&pacote).unwrap()).unwrap();
         assert_eq!(assinatura.len(), 64);
         assert!(verificar(&pacote, &assinatura, &publica));
-        assert!(!verificar(b"AconteseNvidia v0.2.1", &assinatura, &publica));
+        assert!(!verificar(b"Turbine v0.2.1", &assinatura, &publica));
         assert!(!verificar(&pacote, &assinatura, &outra));
     }
 }

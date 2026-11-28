@@ -1,4 +1,4 @@
-//! Põe no AconteseNvidia.exe o ícone (assets/acontese.ico, a marca original; o logo do jogo nunca vai no exe) e as
+//! Põe no Turbine.exe o ícone (assets/turbine.ico, a marca do Turbine; o logo do jogo nunca vai no exe) e as
 //! informações de versão (as que o Gerenciador de Tarefas e as Propriedades mostram), pelo rc.exe do Windows SDK. Sem
 //! o rc.exe, o exe sai sem ícone e a compilação só avisa.
 
@@ -7,7 +7,7 @@ use std::process::Command;
 
 fn main() {
     let raiz = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let icone = raiz.join("assets").join("acontese.ico");
+    let icone = raiz.join("assets").join("turbine.ico");
     println!("cargo:rerun-if-changed={}", icone.display());
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || !icone.is_file() {
@@ -18,7 +18,7 @@ fn main() {
     let numero = |i: usize| partes.get(i).copied().unwrap_or(0);
     let (a, b, c) = (numero(0), numero(1), numero(2));
     let saida = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    let rc = saida.join("acontese.rc");
+    let rc = saida.join("turbine.rc");
     let caminho_icone = icone.display().to_string().replace('\\', "\\\\");
     // Só ASCII no .rc (o rc.exe lê na página de código do sistema).
     let texto = format!(
@@ -33,13 +33,13 @@ BEGIN
   BEGIN
     BLOCK "041604B0"
     BEGIN
-      VALUE "CompanyName", "VIctory Brasil"
-      VALUE "FileDescription", "AconteseNvidia"
+      VALUE "CompanyName", "Turbine"
+      VALUE "FileDescription", "Turbine"
       VALUE "FileVersion", "{versao}"
-      VALUE "InternalName", "AconteseNvidia"
+      VALUE "InternalName", "Turbine"
       VALUE "LegalCopyright", "GPL-3.0-or-later"
-      VALUE "OriginalFilename", "AconteseNvidia.exe"
-      VALUE "ProductName", "AconteseNvidia"
+      VALUE "OriginalFilename", "Turbine.exe"
+      VALUE "ProductName", "Turbine"
       VALUE "ProductVersion", "{versao}"
     END
   END
@@ -53,16 +53,16 @@ END
     if std::fs::write(&rc, texto).is_err() {
         return;
     }
-    let res = saida.join("acontese.res");
+    let res = saida.join("turbine.res");
     let Some(compilador) = achar_rc() else {
-        println!("cargo:warning=rc.exe (Windows SDK) não encontrado: o AconteseNvidia.exe sai sem ícone");
+        println!("cargo:warning=rc.exe (Windows SDK) não encontrado: o Turbine.exe sai sem ícone");
         return;
     };
     let ok = Command::new(&compilador).arg("/nologo").arg("/fo").arg(&res).arg(&rc).status().is_ok_and(|s| s.success());
     if ok {
         println!("cargo:rustc-link-arg-bins={}", res.display());
     } else {
-        println!("cargo:warning=o rc.exe falhou: o AconteseNvidia.exe sai sem ícone");
+        println!("cargo:warning=o rc.exe falhou: o Turbine.exe sai sem ícone");
     }
 }
 
