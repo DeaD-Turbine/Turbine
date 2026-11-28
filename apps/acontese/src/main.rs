@@ -13,6 +13,7 @@
 mod atualizar;
 mod config;
 mod dialog;
+mod icone;
 mod install;
 mod launch;
 mod net;

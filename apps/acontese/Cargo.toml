@@ -2,7 +2,7 @@
 name = "acontese"
 description = "AconteseNvidia: launcher, instalador e configurações do VIctory (fusão trustno1 + nosso pacote)"
 # A versão do launcher é a da Release (tag vX.Y.Z): a atualização automática compara por ela.
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -30,6 +30,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Imaging",
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",

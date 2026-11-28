@@ -493,7 +493,17 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     let f = d.foto;
     let livre = d.tarefa.is_none();
     let pode_preparar = livre && f.jogo.0 && f.motor.0;
-    let passos: [(&str, &str, &(bool, String), &str, Option<Acao>); 4] = [
+    let atalho = (
+        f.atalho,
+        if f.atalho {
+            "na área de trabalho e no Menu Iniciar".to_owned()
+        } else if f.icone.is_some() {
+            "área de trabalho e Menu Iniciar, com o VI do seu jogo".to_owned()
+        } else {
+            "área de trabalho e Menu Iniciar".to_owned()
+        },
+    );
+    let passos: [(&str, &str, &(bool, String), &str, Option<Acao>); 5] = [
         ("I", "JOGO", &f.jogo, "ESCOLHER PASTA", Some(Acao::EscolherJogo)),
         ("II", "MOTOR", &f.motor, "ESCOLHER", Some(Acao::EscolherMotor)),
         (
@@ -504,6 +514,7 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
             livre.then_some(Acao::BaixarNvidia),
         ),
         ("IV", "SHADERS", &f.cache, if f.cache.0 { "PREPARAR DE NOVO" } else { "PREPARAR SHADERS" }, pode_preparar.then_some(Acao::Preparar)),
+        ("V", "ATALHOS", &atalho, if f.atalho { "REFAZER ATALHOS" } else { "CRIAR ATALHOS" }, Some(Acao::CriarAtalhos)),
     ];
     let mut y = esquerda.y + 78.0;
     for (num, nome, (ok, msg), rotulo, acao) in passos {

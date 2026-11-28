@@ -37,10 +37,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
     WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::config::Launcher;
-use crate::{atualizar, dialog, install, launch, settings};
+use crate::{atualizar, dialog, icone, install, launch, settings};
 use gfx::Ret;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,7 @@ pub enum Acao {
     Restaurar,
     ProcurarAtualizacao,
     Atualizar,
+    CriarAtalhos,
 }
 
 /// A procura de versão nova nas Releases do GitHub.
@@ -112,6 +113,10 @@ pub struct Foto {
     pub jogo_nome: Option<String>,
     pub placa: Option<String>,
     pub capa: Option<String>,
+    /// O `.ico` com o VI da cópia do usuário (`icone::do_jogo`).
+    pub icone: Option<String>,
+    /// Se o atalho já está na área de trabalho.
+    pub atalho: bool,
 }
 
 /// Uma tarefa em andamento, como a tela mostra.
@@ -213,6 +218,8 @@ struct App {
     pad: Controle,
     log: LogView,
     semente: u64,
+    /// O ícone VI posto na janela (caminho do .ico e os dois tamanhos carregados).
+    icone: Option<(String, isize, isize)>,
 }
 
 thread_local! {
@@ -292,6 +299,7 @@ pub fn run(cfg: Launcher, atualizado: Option<String>) {
         pad: Controle { slot: None, procurado: None, botoes: 0, repetiu: agora },
         log: LogView::default(),
         semente,
+        icone: None,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     // SAFETY: a janela é nossa; o laço de mensagens roda até ela fechar.
@@ -319,7 +327,10 @@ unsafe fn criar_janela() -> windows::core::Result<HWND> {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(janela),
             hInstance: inst,
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            // O ícone do exe (recurso 1, `build.rs`); sem ele, o do Windows.
+            hIcon: LoadIconW(Some(inst), PCWSTR(1 as _))
+                .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+                .unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: classe,
             ..Default::default()
@@ -604,6 +615,31 @@ impl App {
         self.gfx.set_dpi(dpi);
     }
 
+    /// Põe na janela (barra de tarefas e Alt+Tab) o ícone VI da cópia do usuário, nos dois tamanhos do Windows.
+    fn usar_icone_vi(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyIcon, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW, SM_CXICON, SM_CXSMICON,
+            SendMessageW, WM_SETICON,
+        };
+        let Some(caminho) = self.foto.icone.clone() else { return };
+        // SAFETY: ícones carregados do arquivo nosso; os anteriores (também nossos) são destruídos depois da troca.
+        unsafe {
+            let dpi = GetDpiForWindow(self.hwnd);
+            let carregar = |metrica| {
+                let lado = GetSystemMetricsForDpi(metrica, dpi);
+                LoadImageW(None, &HSTRING::from(caminho.as_str()), IMAGE_ICON, lado, lado, LR_LOADFROMFILE).ok()
+            };
+            let (Some(grande), Some(pequeno)) = (carregar(SM_CXICON), carregar(SM_CXSMICON)) else { return };
+            SendMessageW(self.hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(grande.0 as isize)));
+            SendMessageW(self.hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(pequeno.0 as isize)));
+            if let Some((_, g, p)) = self.icone.take() {
+                let _ = DestroyIcon(HICON(g as *mut _));
+                let _ = DestroyIcon(HICON(p as *mut _));
+            }
+            self.icone = Some((caminho, grande.0 as isize, pequeno.0 as isize));
+        }
+    }
+
     fn avisar(&mut self, ok: bool, texto: impl Into<String>) {
         self.aviso = Some((ok, texto.into(), Instant::now()));
     }
@@ -617,6 +653,9 @@ impl App {
         self.cfg = trava(&self.s.cfg).clone();
         self.tarefa = trava(&self.s.tarefa).clone();
         self.atualizacao = trava(&self.s.atualizacao).clone();
+        if self.foto.icone.as_deref() != self.icone.as_ref().map(|(c, _, _)| c.as_str()) {
+            self.usar_icone_vi();
+        }
         // Atualização instalada: abre o launcher novo e fecha este.
         let reiniciar = trava(&self.s.reiniciar).take();
         if let Some((novo, versao)) = reiniciar {
@@ -917,6 +956,18 @@ impl App {
             }
             Acao::ProcurarAtualizacao => procurar_atualizacao(self.s.clone()),
             Acao::Atualizar => self.comecar_tarefa("atualizar"),
+            Acao::CriarAtalhos => {
+                let exe = std::env::current_exe().unwrap_or_default();
+                let vi = self.foto.icone.as_deref().map(Path::new);
+                match icone::criar_atalhos(&exe, vi) {
+                    Ok(_) => {
+                        let com = if vi.is_some() { "com o VI do seu jogo" } else { "com o ícone do launcher" };
+                        self.avisar(true, format!("Atalhos criados na área de trabalho e no Menu Iniciar, {com}."));
+                    }
+                    Err(e) => self.avisar(false, format!("Atalhos: {e}")),
+                }
+                self.s.atualizar.store(true, Ordering::Relaxed);
+            }
         }
         None
     }
@@ -1142,10 +1193,15 @@ fn gb(bytes: u64) -> String {
 /// A vigia: a cada 3 s (ou quando pedem), confere jogo, motor, NVIDIA, cache, processos e as configurações.
 fn vigiar(s: Arc<Comum>) {
     std::thread::spawn(move || {
+        // COM nesta thread: o ícone VI é feito com o WIC.
+        // SAFETY: iniciado uma vez, na thread que usa.
+        let _ = unsafe { CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let placa = placa_de_video();
         let mut ultima: Option<Instant> = None;
         loop {
             if s.atualizar.swap(false, Ordering::Relaxed) || ultima.is_none_or(|u| u.elapsed() >= Duration::from_secs(3)) {
+                // Os `.velho` de uma atualização: o launcher velho já fechou quando este roda de novo.
+                atualizar::limpar_restos();
                 let cfg = trava(&s.cfg).clone();
                 let ocupado = trava(&s.tarefa).as_ref().map(|t| t.nome);
                 let foto = fotografar(&cfg, ocupado, placa.clone());
@@ -1185,6 +1241,8 @@ fn fotografar(cfg: &Launcher, ocupado: Option<&str>, placa: Option<String>) -> F
         jogo_nome,
         placa,
         capa: escolher_capa(cfg),
+        icone: icone::do_jogo(&cfg.game_dir).map(|p| p.to_string_lossy().into_owned()),
+        atalho: icone::tem_atalho(),
     }
 }
 
