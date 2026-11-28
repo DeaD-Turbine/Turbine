@@ -10,11 +10,11 @@ use crate::{config, install, launch, net};
 
 /// O repositório das Releases (`dono/nome` no GitHub).
 /// Vazio: o Turbine ainda não tem repositório próprio com Releases; o launcher não procura nem instala versão nova.
-pub const REPO: &str = "";
+pub const REPO: &str = "DeaD-Turbine/Turbine";
 
 /// A chave pública que confere os pacotes (`BCRYPT_ECCPUBLIC_BLOB` da P-256, em hex: "ECS1", 32, X, Y), criada com
 /// `--gerar-chave` por quem publica as Releases do Turbine. Vazia: não configurada; o launcher só avisaria da versão nova, sem instalar nada.
-const CHAVE_PUBLICA: &str = "";
+const CHAVE_PUBLICA: &str = "45435331200000004cc5806192a213bf23654dec6fe48aa2d6778bfa0a0d6e713de995e0450688c2e3f687b06c88188324aadbe1a5c069830c33964eefd89f39f62cfcd7e5dc24a6";
 
 /// O que um pacote pode trazer; nada fora disso é instalado.
 const ARQUIVOS: [&str; 2] = ["Turbine.exe", "engine/victory.exe"];
