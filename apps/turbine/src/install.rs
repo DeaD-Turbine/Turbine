@@ -443,7 +443,10 @@ pub fn marcar_preparo(cache_dir: &Path, engine: &Path, shaders: u64, nao_traduze
 
 /// Como está o cache de shaders, para a tela: (pronto, texto).
 pub fn estado_cache(cache_dir: &Path, engine: &Path) -> (bool, String) {
-    let marca = std::fs::read_to_string(cache_dir.join(MARCA)).unwrap_or_default();
+    // (A marca do AconteseNvidia, de que o Turbine veio, vale enquanto não há a nossa: o mesmo cache e o mesmo motor.)
+    let marca = std::fs::read_to_string(cache_dir.join(MARCA))
+        .or_else(|_| std::fs::read_to_string(cache_dir.join("acontese-preparo.txt")))
+        .unwrap_or_default();
     let campo = |k: &str| marca.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_owned);
     let preparados = || format!("{} shaders preparados", milhar(campo("shaders").and_then(|s| s.parse().ok()).unwrap_or(0)));
     match campo("motor") {
