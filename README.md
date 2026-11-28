@@ -43,9 +43,10 @@ Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe
 
 ## Usar
 
-1. Numa pasta, ponha o `AconteseNvidia.exe` e, dentro dela, o `victory.exe` em `engine\`.
+1. Numa pasta qualquer (pode ser a do jogo), ponha o `AconteseNvidia.exe` e, dentro dela, o `victory.exe` em `engine\`.
 2. Abra o **AconteseNvidia** e vá em **INSTALAÇÃO**:
-   - **ESCOLHER PASTA**: a pasta do seu jogo (a que tem `game_scarlett_master.exe`);
+   - **ESCOLHER PASTA**: a pasta do seu jogo (a que tem `game_scarlett_master.exe`). Se o launcher estiver dentro dela,
+     ele acha sozinho;
    - **BAIXAR DA NVIDIA**: ~35 MB do repositório oficial (só os arquivos usados), conferidos pela assinatura;
    - **PREPARAR SHADERS**: traduz os shaders antes de jogar (alguns minutos, uma vez por versão), com a porcentagem e o
      tempo que falta.
@@ -54,15 +55,24 @@ Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe
 - **No jogo**: **F1** abre as mesmas configurações do launcher; **SAVE AND RESTART NOW** reabre o jogo pelo launcher;
   **F3** mostra o painel de números.
 - **No launcher**: mouse, teclado (setas, Enter, Esc) ou controle de Xbox (direcional, A, B, LB/RB).
-- **Arquivos**:
-  - configuração do launcher: `%LOCALAPPDATA%\AconteseNvidia\launcher.toml`;
-  - saves e logs: `data\` ao lado do launcher (um log por partida e por preparo, em `data\logs\`);
-  - cache de shaders: `cache\`.
+- **Arquivos**: tudo fica na pasta do launcher, que é portátil (mover ou copiar a pasta leva tudo junto):
+  - configuração da instalação: `AconteseNvidia.toml`, ao lado do exe (o que está dentro da pasta é guardado relativo
+    a ela);
+  - motor: `engine\victory.exe`;
+  - saves e logs: `acontese\dados\` (um log por partida e por preparo, em `acontese\dados\logs\`);
+  - cache de shaders: `acontese\cache\`;
+  - arquivos da NVIDIA: `acontese\nvidia\`;
+  - configurações (as mesmas do F1): `acontese\config\acontese.txt`.
+
+  Na **INSTALAÇÃO** cada uma pode ir para outra pasta (**ESCOLHER**), e **TUDO NA PASTA DO LAUNCHER** volta tudo para
+  cá. Quem vem da v0.2.2 ou anterior continua com as pastas que já usava, se estavam dentro da pasta do launcher.
 
 ## Atualizações
 
 Pelas [Releases](https://github.com/Rafa23xz/AconteseNvidia/releases) deste repositório no GitHub: o launcher confere a versão nova, baixa o pacote e só
-instala se a assinatura do pacote bater com a chave pública embutida nele. Ainda em construção.
+instala se a assinatura do pacote bater com a chave pública embutida nele. O launcher novo entra no lugar do exe e o
+motor no lugar do que o launcher usa. Os shaders preparados continuam valendo: o preparo é amarrado ao build do motor
+(a data de compilação gravada no exe), não à data do arquivo, e um motor igual nem é regravado.
 
 ## Créditos
 

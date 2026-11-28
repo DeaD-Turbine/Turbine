@@ -43,15 +43,21 @@ $leiame = @"
 AconteseNvidia v$Versao
 https://github.com/Rafa23xz/AconteseNvidia
 
-1. Extraia TUDO deste zip numa pasta sua (botão direito no zip > Extrair Tudo). Ficam:
+1. Extraia TUDO deste zip numa pasta sua, que pode ser a do jogo (botão direito no zip >
+   Extrair Tudo). Ficam:
      AconteseNvidia.exe       o launcher
      engine\victory.exe       o motor (fica nesta pasta engine, ao lado do launcher)
-2. Abra o AconteseNvidia.exe e vá em INSTALAÇÃO: escolha a pasta do seu jogo, baixe os arquivos
-   da NVIDIA e prepare os shaders.
+2. Abra o AconteseNvidia.exe e vá em INSTALAÇÃO: escolha a pasta do seu jogo (se o launcher
+   estiver dentro dela, ele acha sozinho), baixe os arquivos da NVIDIA e prepare os shaders.
 3. INÍCIO > JOGAR.
 
-Se o launcher disser que falta o motor, clique em BAIXAR O MOTOR: ele baixa das Releases do GitHub
-e confere a assinatura. As próximas versões chegam pelo botão ATUALIZAR, com o launcher e o motor.
+Tudo fica nesta pasta: a configuração (AconteseNvidia.toml) e, em acontese\, os saves e logs,
+o cache de shaders, os arquivos da NVIDIA e as configurações do F1. A pasta é portátil: pode
+mover ou copiar. Na INSTALAÇÃO dá para escolher outra pasta para cada coisa.
+
+Se o launcher disser que falta o motor, clique em BAIXAR O MOTOR (ou ESCOLHER, para a pasta onde
+ele está): ele baixa das Releases do GitHub e confere a assinatura. As próximas versões chegam
+pelo botão ATUALIZAR, com o launcher e o motor, sem perder os shaders preparados.
 
 Requisitos: Windows 11, GPU NVIDIA RTX e a sua cópia do jogo (Xbox Series, versão 1.0.2.1).
 Nada do jogo vem neste pacote.

@@ -143,20 +143,29 @@ pub fn baixar_motor(destino: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -
     Ok(v.tag)
 }
 
-/// Baixa, confere e troca os arquivos. `progresso(feito, total, texto)`. Volta o caminho do launcher novo, para reabrir.
-pub fn instalar(v: &Versao, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<PathBuf, String> {
-    let pasta = config::exe_dir();
-    let novos: Vec<(PathBuf, Vec<u8>)> =
-        baixar_conferido(v, progresso)?.into_iter().map(|(nome, dados)| (pasta.join(nome), dados)).collect();
-    if !novos.iter().any(|(p, _)| p.ends_with("AconteseNvidia.exe")) {
+/// Baixa, confere e troca os arquivos: o launcher no lugar deste exe e o motor no lugar de `motor`, o que o launcher usa
+/// (o da pasta `engine` ao lado, ou o de uma pasta escolhida). O que vier igual ao que já está não é regravado: o motor
+/// igual continua o mesmo arquivo, e os shaders preparados continuam valendo. `progresso(feito, total, texto)`. Volta o
+/// caminho do launcher novo, para reabrir.
+pub fn instalar(v: &Versao, motor: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<PathBuf, String> {
+    let launcher = std::env::current_exe().map_err(|e| format!("não deu para achar este launcher: {e}"))?;
+    let novos: Vec<(PathBuf, Vec<u8>)> = baixar_conferido(v, progresso)?
+        .into_iter()
+        .filter_map(|(nome, dados)| match nome.as_str() {
+            "AconteseNvidia.exe" => Some((launcher.clone(), dados)),
+            "engine/victory.exe" if !motor.as_os_str().is_empty() => Some((motor.to_path_buf(), dados)),
+            _ => None,
+        })
+        .collect();
+    if !novos.iter().any(|(p, _)| *p == launcher) {
         return Err("o pacote não traz o launcher".to_owned());
     }
-    if novos.iter().any(|(p, _)| p.ends_with("victory.exe")) && launch::game_running() {
+    if novos.iter().any(|(p, dados)| p == motor && std::fs::read(p).ok().as_ref() != Some(dados)) && launch::game_running() {
         return Err("feche o jogo antes de atualizar".to_owned());
     }
     progresso(1, 1, "trocando os arquivos…");
     trocar(&novos)?;
-    Ok(pasta.join("AconteseNvidia.exe"))
+    Ok(launcher)
 }
 
 fn velho(p: &Path) -> PathBuf {
@@ -166,7 +175,7 @@ fn velho(p: &Path) -> PathBuf {
 }
 
 /// O arquivo atual vira `.velho` (o Windows deixa renomear um exe aberto) e o novo entra no lugar. Se algo falhar no
-/// meio, volta tudo como estava.
+/// meio, volta tudo como estava. Um arquivo igual ao novo fica como está (nem a data muda).
 fn trocar(novos: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     let desfazer = |feitos: &[&PathBuf]| {
         for d in feitos {
@@ -176,6 +185,9 @@ fn trocar(novos: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     };
     let mut feitos: Vec<&PathBuf> = Vec::new();
     for (destino, dados) in novos {
+        if std::fs::read(destino).is_ok_and(|atual| atual == *dados) {
+            continue;
+        }
         let antigo = velho(destino);
         let _ = std::fs::remove_file(&antigo);
         if let Some(p) = destino.parent() {
@@ -198,11 +210,17 @@ fn trocar(novos: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     Ok(())
 }
 
-/// Ao abrir: apaga os `.velho` de uma atualização anterior (o launcher velho já fechou).
-pub fn limpar_restos() {
+/// Ao abrir: apaga os `.velho` de uma atualização anterior (o launcher velho já fechou): os deste exe, os da pasta dele
+/// e o do motor que ele usa (`motor`, que pode estar numa pasta escolhida).
+pub fn limpar_restos(motor: &Path) {
     let pasta = config::exe_dir();
-    for nome in ARQUIVOS {
-        let _ = std::fs::remove_file(velho(&pasta.join(nome)));
+    let mut usados: Vec<PathBuf> = ARQUIVOS.iter().map(|nome| pasta.join(nome)).collect();
+    usados.extend(std::env::current_exe().ok());
+    if !motor.as_os_str().is_empty() {
+        usados.push(motor.to_path_buf());
+    }
+    for p in usados {
+        let _ = std::fs::remove_file(velho(&p));
     }
 }
 
@@ -212,7 +230,7 @@ pub fn para_hex(dados: &[u8]) -> String {
 
 pub fn de_hex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
-    if s.is_empty() || s.len() % 2 != 0 {
+    if s.is_empty() || !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
@@ -383,7 +401,28 @@ mod cng {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHAVE_PUBLICA, assinar_pacote, cng, de_hex, gerar_chave, mais_nova, para_hex, verificar};
+    use super::{CHAVE_PUBLICA, assinar_pacote, cng, de_hex, gerar_chave, mais_nova, para_hex, trocar, velho, verificar};
+
+    /// Atualizar com o motor igual não mexe nele (a data fica, e o preparo dos shaders continua valendo); o que mudou é
+    /// trocado, e o anterior fica como `.velho` até a próxima abertura.
+    #[test]
+    fn trocar_nao_mexe_no_que_e_igual() {
+        let p = std::env::temp_dir().join(format!("acontese-trocar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        let (igual, outro) = (p.join("victory.exe"), p.join("engine").join("outro.exe"));
+        std::fs::write(&igual, b"MZ motor").unwrap();
+        let antes = std::fs::metadata(&igual).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        trocar(&[(igual.clone(), b"MZ motor".to_vec()), (outro.clone(), b"MZ novo".to_vec())]).unwrap();
+        assert_eq!(std::fs::metadata(&igual).unwrap().modified().unwrap(), antes);
+        assert!(!velho(&igual).exists());
+        assert_eq!(std::fs::read(&outro).unwrap(), b"MZ novo");
+        trocar(&[(outro.clone(), b"MZ mais novo".to_vec())]).unwrap();
+        assert_eq!(std::fs::read(velho(&outro)).unwrap(), b"MZ novo");
+        assert_eq!(std::fs::read(&outro).unwrap(), b"MZ mais novo");
+        let _ = std::fs::remove_dir_all(&p);
+    }
 
     /// De ponta a ponta contra a Release publicada: acha a última, baixa, confere a assinatura e põe só o motor em
     /// `ACONTESE_MOTOR_DESTINO` (o motor de verdade tem 11 MB e começa com "MZ").

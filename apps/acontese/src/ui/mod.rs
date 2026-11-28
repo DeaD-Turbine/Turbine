@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::config::Launcher;
+use crate::config::{self, Launcher};
 use crate::{atualizar, dialog, icone, install, launch, settings};
 use gfx::Ret;
 
@@ -59,6 +59,7 @@ pub enum Campo {
     Dados,
     Cache,
     Nvidia,
+    Config,
 }
 
 /// O que um alvo faz quando é clicado, confirmado pelo teclado ou pelo botão A do controle.
@@ -82,6 +83,8 @@ pub enum Acao {
     Atualizar,
     CriarAtalhos,
     BaixarMotor,
+    /// Motor, dados, cache, NVIDIA e configurações de volta para a pasta do launcher.
+    PastasDoLauncher,
 }
 
 /// A procura de versão nova nas Releases do GitHub.
@@ -569,8 +572,10 @@ fn modal(hwnd: HWND, m: Modal) {
     match m {
         Modal::Jogo => {
             if let Some(pasta) = dialog::pick_folder(dono, "Escolha a pasta do jogo (a que tem game_scarlett_master.exe)") {
+                // A pasta escolhida ou a `Content` de dentro (onde o app do Xbox põe o jogo).
+                let jogo = config::jogo_em(Path::new(&pasta)).map_or(pasta, |p| p.to_string_lossy().into_owned());
                 com_app(|a| {
-                    a.mudar_cfg(|c| c.game_dir = pasta, "Pasta do jogo salva.");
+                    a.mudar_cfg(|c| c.game_dir = jogo, "Pasta do jogo salva.");
                     if !a.cfg.game_exe().is_file() {
                         a.avisar(false, format!("Nessa pasta não há {}", a.cfg.game_exe().display()));
                     }
@@ -578,8 +583,15 @@ fn modal(hwnd: HWND, m: Modal) {
             }
         }
         Modal::Motor => {
-            if let Some(f) = dialog::pick_file(dono, "Escolha o motor (victory.exe)", "Programa", "*.exe") {
-                com_app(|a| a.mudar_cfg(|c| c.engine = f, "Motor salvo."));
+            if let Some(pasta) = dialog::pick_folder(dono, "Escolha a pasta do motor (a que tem o victory.exe, ou a pasta engine)") {
+                let motor = config::motor_em(Path::new(&pasta));
+                let tem = motor.is_file();
+                com_app(|a| {
+                    a.mudar_cfg(|c| c.engine = motor.to_string_lossy().into_owned(), "Motor salvo.");
+                    if !tem {
+                        a.avisar(false, format!("Não há victory.exe em {pasta}: o BAIXAR O MOTOR baixa ali, ou escolha outra pasta."));
+                    }
+                });
             }
         }
         Modal::Pasta(campo) => {
@@ -587,6 +599,7 @@ fn modal(hwnd: HWND, m: Modal) {
                 Campo::Dados => "Escolha a pasta dos dados (saves e logs)",
                 Campo::Cache => "Escolha a pasta do cache de shaders",
                 Campo::Nvidia => "Escolha a pasta dos arquivos da NVIDIA",
+                Campo::Config => "Escolha a pasta das configurações (o arquivo acontese.txt, o mesmo do F1)",
             };
             if let Some(pasta) = dialog::pick_folder(dono, titulo) {
                 com_app(|a| {
@@ -595,6 +608,7 @@ fn modal(hwnd: HWND, m: Modal) {
                             Campo::Dados => c.data_dir = pasta,
                             Campo::Cache => c.cache_dir = pasta,
                             Campo::Nvidia => c.nvidia_dir = pasta,
+                            Campo::Config => c.menu_file = Path::new(&pasta).join("acontese.txt").to_string_lossy().into_owned(),
                         },
                         "Pasta salva.",
                     )
@@ -959,6 +973,10 @@ impl App {
             Acao::ProcurarAtualizacao => procurar_atualizacao(self.s.clone()),
             Acao::Atualizar => self.comecar_tarefa("atualizar"),
             Acao::BaixarMotor => self.comecar_tarefa("motor"),
+            Acao::PastasDoLauncher => {
+                let pasta = config::exe_dir();
+                self.mudar_cfg(Launcher::pastas_do_launcher, &format!("Motor, dados, cache, NVIDIA e configurações em {}.", pasta.display()));
+            }
             Acao::CriarAtalhos => {
                 let exe = std::env::current_exe().unwrap_or_default();
                 let vi = self.foto.icone.as_deref().map(Path::new);
@@ -1040,7 +1058,7 @@ impl App {
         let (s, cfg) = (self.s.clone(), self.cfg.clone());
         match nome {
             "nvidia" => std::thread::spawn(move || tarefa_nvidia(&s, &cfg)),
-            "atualizar" => std::thread::spawn(move || tarefa_atualizar(&s)),
+            "atualizar" => std::thread::spawn(move || tarefa_atualizar(&s, &cfg)),
             "motor" => std::thread::spawn(move || tarefa_motor(&s, &cfg)),
             _ => std::thread::spawn(move || tarefa_preparar(&s, &cfg)),
         };
@@ -1079,14 +1097,14 @@ fn procurar_atualizacao(s: Arc<Comum>) {
     });
 }
 
-/// Baixa, confere e instala a versão nova; o tick reabre o launcher novo.
-fn tarefa_atualizar(s: &Comum) {
+/// Baixa, confere e instala a versão nova (o motor vai para onde o launcher o usa); o tick reabre o launcher novo.
+fn tarefa_atualizar(s: &Comum, cfg: &Launcher) {
     let Some(versao) = trava(&s.atualizacao).nova.clone() else {
         terminar_tarefa(s, false, "Nenhuma versão nova para instalar.".to_owned());
         return;
     };
     let inicio = Instant::now();
-    let resultado = atualizar::instalar(&versao, &mut |feito, total, texto| {
+    let resultado = atualizar::instalar(&versao, Path::new(&cfg.engine), &mut |feito, total, texto| {
         if let Some(t) = trava(&s.tarefa).as_mut() {
             t.texto = texto.to_owned();
             t.fracao = (total > 0).then(|| (feito as f32 / total as f32).min(1.0));
@@ -1222,9 +1240,9 @@ fn vigiar(s: Arc<Comum>) {
         let mut ultima: Option<Instant> = None;
         loop {
             if s.atualizar.swap(false, Ordering::Relaxed) || ultima.is_none_or(|u| u.elapsed() >= Duration::from_secs(3)) {
-                // Os `.velho` de uma atualização: o launcher velho já fechou quando este roda de novo.
-                atualizar::limpar_restos();
                 let cfg = trava(&s.cfg).clone();
+                // Os `.velho` de uma atualização: o launcher velho já fechou quando este roda de novo.
+                atualizar::limpar_restos(Path::new(&cfg.engine));
                 let ocupado = trava(&s.tarefa).as_ref().map(|t| t.nome);
                 let foto = fotografar(&cfg, ocupado, placa.clone());
                 *trava(&s.foto) = foto;
@@ -1246,7 +1264,7 @@ fn fotografar(cfg: &Launcher, ocupado: Option<&str>, placa: Option<String>) -> F
         } else {
             (false, format!("falta {}", jogo.display()))
         },
-        motor: if motor.is_file() { (true, "motor pronto".to_owned()) } else { (false, format!("falta {}", motor.display())) },
+        motor: if motor.is_file() { (true, motor.display().to_string()) } else { (false, format!("falta {}", motor.display())) },
         nvidia: match &plan.nvidia {
             Ok(()) => (true, "DLSS e geração de quadros oficiais da NVIDIA (assinados)".to_owned()),
             Err(e) => (false, e.clone()),
@@ -1336,22 +1354,6 @@ fn idade(t: SystemTime) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn tira_as_cores_do_log() {
-        let linha = "\u{1b}[2m2026-11-28\u{1b}[0m \u{1b}[33m WARN\u{1b}[0m streamline";
-        assert_eq!(super::sem_cores(linha), "2026-11-28  WARN streamline");
-    }
-
-    #[test]
-    fn duracao_legivel() {
-        assert_eq!(super::telas::duracao(45), "45 s");
-        assert_eq!(super::telas::duracao(845), "14 min 05 s");
-        assert_eq!(super::telas::duracao(3_720), "1 h 02 min");
-    }
-}
-
 /// Tira os códigos de cor do terminal (`ESC [ ... letra`) que o motor põe no log.
 fn sem_cores(linha: &str) -> String {
     let mut out = String::with_capacity(linha.len());
@@ -1384,7 +1386,7 @@ fn ler_logs(cfg: &Launcher) -> LogView {
                 .collect()
         })
         .unwrap_or_default();
-    arquivos.sort_by(|a, b| b.0.cmp(&a.0));
+    arquivos.sort_by_key(|a| std::cmp::Reverse(a.0));
     let lista = arquivos
         .iter()
         .take(16)
@@ -1411,4 +1413,20 @@ fn ler_logs(cfg: &Launcher) -> LogView {
         })
         .unwrap_or_else(|| ("—".to_owned(), Vec::new()));
     LogView { pasta: pasta.to_string_lossy().into_owned(), lista, cauda, quando: Some(Instant::now()) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tira_as_cores_do_log() {
+        let linha = "\u{1b}[2m2026-11-28\u{1b}[0m \u{1b}[33m WARN\u{1b}[0m streamline";
+        assert_eq!(super::sem_cores(linha), "2026-11-28  WARN streamline");
+    }
+
+    #[test]
+    fn duracao_legivel() {
+        assert_eq!(super::telas::duracao(45), "45 s");
+        assert_eq!(super::telas::duracao(845), "14 min 05 s");
+        assert_eq!(super::telas::duracao(3_720), "1 h 02 min");
+    }
 }

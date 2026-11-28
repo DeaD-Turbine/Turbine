@@ -79,7 +79,12 @@ fn main() {
             }
         }
     }
-    atualizar::limpar_restos();
+    atualizar::limpar_restos(std::path::Path::new(&cfg.engine));
+    // A primeira abertura desta pasta grava a configuração dela (com o que veio de uma versão antiga, se veio): daí em
+    // diante a instalação é só dela.
+    if !config::file().exists() {
+        let _ = cfg.save();
+    }
     let atualizado = args.iter().position(|a| a == "--atualizado").and_then(|i| args.get(i + 1)).cloned();
     ui::run(cfg, atualizado);
 }

@@ -348,17 +348,43 @@ pub fn milhar(n: u64) -> String {
     out
 }
 
-/// Gravada no cache quando um preparo termina: com qual motor (tamanho e data do `victory.exe`) e quanto ficou pronto.
+/// Gravada no cache quando um preparo termina: com qual motor e quanto ficou pronto.
 const MARCA: &str = "acontese-preparo.txt";
 
+/// O motor pelo build: o tamanho e a data de compilação gravada no cabeçalho do exe (o `TimeDateStamp` do PE). Não muda
+/// quando o arquivo é copiado, extraído de um zip ou regravado por uma atualização; muda quando o motor é outro. Vazio:
+/// sem o motor.
 fn motor_id(engine: &Path) -> String {
-    std::fs::metadata(engine).map_or_else(
-        |_| String::new(),
-        |m| {
-            let quando = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            format!("{} {quando}", m.len())
-        },
-    )
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(engine) else { return String::new() };
+    let tamanho = f.metadata().map_or(0, |m| m.len());
+    let mut cabeca = Vec::with_capacity(4096);
+    let _ = f.take(4096).read_to_end(&mut cabeca);
+    let u32_em = |i: usize| cabeca.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let pe = u32_em(0x3c).map(|p| p as usize).filter(|&p| cabeca.get(p..p + 4) == Some(b"PE\0\0".as_slice()));
+    match pe.and_then(|p| u32_em(p + 8)) {
+        Some(data) => format!("pe {tamanho} {data:08x}"),
+        None => format!("arquivo {tamanho}"),
+    }
+}
+
+/// Se a marca `m` é deste motor. As da v0.2.0 à v0.2.2 ("tamanho data-do-arquivo") valem pelo tamanho: a data do
+/// arquivo mudava a cada extração ou atualização, com o mesmo motor.
+fn mesmo_motor(m: &str, engine: &Path) -> bool {
+    let atual = motor_id(engine);
+    if atual.is_empty() {
+        return false;
+    }
+    if m == atual {
+        return true;
+    }
+    let partes: Vec<&str> = m.split_whitespace().collect();
+    match partes[..] {
+        [tamanho, data] if data.bytes().all(|b| b.is_ascii_digit()) => {
+            std::fs::metadata(engine).is_ok_and(|md| tamanho.parse::<u64>().is_ok_and(|t| t == md.len()))
+        }
+        _ => false,
+    }
 }
 
 /// Anota no cache que o preparo terminou com este motor.
@@ -376,7 +402,7 @@ pub fn estado_cache(cache_dir: &Path, engine: &Path) -> (bool, String) {
     let marca = std::fs::read_to_string(cache_dir.join(MARCA)).unwrap_or_default();
     let campo = |k: &str| marca.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_owned);
     match campo("motor") {
-        Some(m) if m == motor_id(engine) => {
+        Some(m) if mesmo_motor(&m, engine) => {
             let n = campo("shaders").and_then(|s| s.parse().ok()).unwrap_or(0);
             (true, format!("{} shaders preparados", milhar(n)))
         }
@@ -511,7 +537,7 @@ pub fn preload(
             (fase, fase_desde) = (prep.fase, Instant::now());
         }
         let na_fase = fase_desde.elapsed().as_secs_f64();
-        prep.resta = prep.fracao().filter(|&f| f >= 0.03 && f < 1.0 && na_fase >= 15.0).map(|f| (na_fase * (1.0 - f) / f) as u64);
+        prep.resta = prep.fracao().filter(|f| (0.03..1.0).contains(f) && na_fase >= 15.0).map(|f| (na_fase * (1.0 - f) / f) as u64);
         if contado.elapsed() >= Duration::from_secs(3) {
             no_cache = contar_arquivos(&pasta);
             contado = Instant::now();
@@ -534,7 +560,42 @@ pub fn preload(
 
 #[cfg(test)]
 mod tests {
-    use super::{Preparo, bytes_a_ler, crc32, ler_zip, milhar, wanted};
+    use super::{Preparo, bytes_a_ler, crc32, estado_cache, ler_zip, marcar_preparo, milhar, motor_id, wanted};
+
+    /// Um "exe" mínimo: MZ, o ponteiro do cabeçalho PE em 0x3C e a data de compilação 8 bytes depois do "PE\0\0".
+    fn exe_falso(data: u32, resto: usize) -> Vec<u8> {
+        let mut b = vec![0u8; 0x100 + resto];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        b[0x80..0x84].copy_from_slice(b"PE\0\0");
+        b[0x88..0x8c].copy_from_slice(&data.to_le_bytes());
+        b
+    }
+
+    /// O preparo vale para o mesmo motor mesmo regravado (outra data no arquivo), não vale para outro build, e as
+    /// marcas da v0.2.2 ("tamanho data-do-arquivo") continuam valendo pelo tamanho.
+    #[test]
+    fn o_preparo_segue_o_build_do_motor() {
+        let dir = std::env::temp_dir().join(format!("acontese-marca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let motor = dir.join("victory.exe");
+        std::fs::write(&motor, exe_falso(0x6748_1a2b, 64)).unwrap();
+        assert_eq!(motor_id(&motor), format!("pe {} 67481a2b", 0x100 + 64));
+        marcar_preparo(&dir, &motor, 25_760, 225, 0).unwrap();
+        assert!(estado_cache(&dir, &motor).0);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&motor, exe_falso(0x6748_1a2b, 64)).unwrap();
+        assert!(estado_cache(&dir, &motor).0, "regravado igual: o preparo continua");
+        std::fs::write(&motor, exe_falso(0x6748_ffff, 64)).unwrap();
+        assert!(!estado_cache(&dir, &motor).0, "outro build: prepare de novo");
+        std::fs::write(dir.join("acontese-preparo.txt"), format!("motor={} 1764300000\nshaders=25760\n", 0x100 + 64)).unwrap();
+        assert!(estado_cache(&dir, &motor).0, "marca da v0.2.2 com o mesmo tamanho");
+        std::fs::write(dir.join("acontese-preparo.txt"), "motor=999 1764300000\nshaders=25760\n").unwrap();
+        assert!(!estado_cache(&dir, &motor).0, "marca da v0.2.2 de outro motor");
+        assert_eq!(motor_id(&dir.join("nao-existe.exe")), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Um zip "guardado" (método 0) feito à mão, com o separador do Windows como o Compress-Archive do PowerShell 5.1.
     fn zip_guardado(arquivos: &[(&str, &[u8])]) -> Vec<u8> {

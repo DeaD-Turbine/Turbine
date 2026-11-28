@@ -1,5 +1,5 @@
 //! O ícone com o "VI" da cópia do usuário e os atalhos. O emblema é recortado, em tempo de execução, da tela de abertura
-//! do pacote do Xbox (`xbs_splash.png`) na pasta do jogo dele e gravado em `%LOCALAPPDATA%\AconteseNvidia\icone-vi.ico`;
+//! do pacote do Xbox (`xbs_splash.png`) na pasta do jogo dele e gravado em `acontese\icone-vi.ico`, na pasta do launcher;
 //! nunca vai no launcher nem no repositório. É o ícone da janela (barra de tarefas) e dos atalhos. O ícone do .exe é a
 //! marca original (`assets/acontese.ico`, `build.rs`).
 
@@ -38,7 +38,7 @@ pub fn do_jogo(pasta_do_jogo: &str) -> Option<PathBuf> {
     }
     let arte = Path::new(pasta_do_jogo).join("xbs_splash.png");
     let arte_em = modificado(&arte)?;
-    let destino = config::file().with_file_name("icone-vi.ico");
+    let destino = config::nossa().join("icone-vi.ico");
     if modificado(&destino).is_some_and(|feito| feito >= arte_em) {
         return Some(destino);
     }

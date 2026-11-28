@@ -12,6 +12,13 @@ use super::{Acao, Alvo, Atualizacao, Brasa, Campo, Foto, LogView, Pagina, Tarefa
 pub const TOPO: f32 = 46.0;
 pub const RODAPE: f32 = 58.0;
 
+/// Os botões de uma linha da INSTALAÇÃO, da esquerda para a direita: rótulo, largura e ação.
+type Botoes = Vec<(&'static str, f32, Option<Acao>)>;
+/// Um passo da INSTALAÇÃO: número, nome, (pronto, situação) e os botões.
+type Passo<'a> = (&'a str, &'a str, &'a (bool, String), Botoes);
+/// Uma pasta da coluna PASTAS: nome, caminho, escolher, abrir e o rótulo do abrir.
+type Pasta<'a> = (&'a str, String, Option<Acao>, Option<Acao>, &'a str);
+
 pub const FUNDO: Cor = Cor::hex(0x0b0614);
 const PAINEL: Cor = Cor(0.045, 0.024, 0.085, 0.86);
 const LINHA: Cor = Cor(1.0, 1.0, 1.0, 0.10);
@@ -513,34 +520,45 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
             "área de trabalho e Menu Iniciar".to_owned()
         },
     );
-    let passos: [(&str, &str, &(bool, String), &str, Option<Acao>); 5] = [
-        ("I", "JOGO", &f.jogo, "ESCOLHER PASTA", Some(Acao::EscolherJogo)),
-        (
-            "II",
-            "MOTOR",
-            &f.motor,
-            if f.motor.0 { "ESCOLHER" } else { "BAIXAR O MOTOR" },
-            if f.motor.0 { Some(Acao::EscolherMotor) } else { livre.then_some(Acao::BaixarMotor) },
-        ),
+    // Os botões de cada passo, da esquerda para a direita (rótulo, largura, ação). Sem o motor: escolher a pasta dele
+    // ou baixar.
+    let motor: Botoes = if f.motor.0 {
+        vec![("ESCOLHER PASTA", 206.0, Some(Acao::EscolherMotor))]
+    } else {
+        vec![("ESCOLHER", 98.0, Some(Acao::EscolherMotor)), ("BAIXAR O MOTOR", 160.0, livre.then_some(Acao::BaixarMotor))]
+    };
+    let passos: [Passo; 5] = [
+        ("I", "JOGO", &f.jogo, vec![("ESCOLHER PASTA", 206.0, Some(Acao::EscolherJogo))]),
+        ("II", "MOTOR", &f.motor, motor),
         (
             "III",
             "DLSS E GERAÇÃO DE QUADROS",
             &f.nvidia,
-            if f.nvidia.0 { "BAIXAR DE NOVO" } else { "BAIXAR DA NVIDIA" },
-            livre.then_some(Acao::BaixarNvidia),
+            vec![(if f.nvidia.0 { "BAIXAR DE NOVO" } else { "BAIXAR DA NVIDIA" }, 206.0, livre.then_some(Acao::BaixarNvidia))],
         ),
-        ("IV", "SHADERS", &f.cache, if f.cache.0 { "PREPARAR DE NOVO" } else { "PREPARAR SHADERS" }, pode_preparar.then_some(Acao::Preparar)),
-        ("V", "ATALHOS", &atalho, if f.atalho { "REFAZER ATALHOS" } else { "CRIAR ATALHOS" }, Some(Acao::CriarAtalhos)),
+        (
+            "IV",
+            "SHADERS",
+            &f.cache,
+            vec![(if f.cache.0 { "PREPARAR DE NOVO" } else { "PREPARAR SHADERS" }, 206.0, pode_preparar.then_some(Acao::Preparar))],
+        ),
+        ("V", "ATALHOS", &atalho, vec![(if f.atalho { "REFAZER ATALHOS" } else { "CRIAR ATALHOS" }, 206.0, Some(Acao::CriarAtalhos))]),
     ];
     let mut y = esquerda.y + 78.0;
-    for (num, nome, (ok, msg), rotulo, acao) in passos {
+    for (num, nome, (ok, msg), botoes) in passos {
         let linha = Ret::new(esquerda.x, y, esquerda.w, 62.0);
+        let ocupado: f32 = botoes.iter().map(|(_, l, _)| l + 8.0).sum();
+        let texto_w = linha.w - 84.0 - ocupado;
         g.texto(num, Estilo::Forte, Ret::new(linha.x, y + 13.0, 34.0, 20.0), Alinha::Esq, ROSA);
         let marca = if *ok { "✓" } else { "✕" };
         g.texto(marca, Estilo::Forte, Ret::new(linha.x + 38.0, y + 12.0, 20.0, 20.0), Alinha::Esq, if *ok { OK } else { ERRO });
-        g.texto(nome, Estilo::Forte, Ret::new(linha.x + 60.0, y + 12.0, linha.w - 290.0, 20.0), Alinha::Esq, TEXTO);
-        g.texto(msg, Estilo::Pequeno, Ret::new(linha.x + 60.0, y + 33.0, linha.w - 290.0, 18.0), Alinha::Esq, APAGADO);
-        p.botao(Ret::new(linha.direita() - 206.0, y + 13.0, 206.0, 36.0), rotulo, Tipo::Normal, acao);
+        g.texto(nome, Estilo::Forte, Ret::new(linha.x + 60.0, y + 12.0, texto_w, 20.0), Alinha::Esq, TEXTO);
+        g.texto(msg, Estilo::Pequeno, Ret::new(linha.x + 60.0, y + 33.0, texto_w, 18.0), Alinha::Esq, APAGADO);
+        let mut bx = linha.direita() - ocupado + 8.0;
+        for (rotulo, largura, acao) in botoes {
+            p.botao(Ret::new(bx, y + 13.0, largura, 36.0), rotulo, Tipo::Normal, acao);
+            bx += largura + 8.0;
+        }
         g.linha(linha.x, linha.baixo() + 4.0, linha.direita(), linha.baixo() + 4.0, LINHA, 1.0);
         y += 70.0;
     }
@@ -556,13 +574,21 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     let c = d.cfg;
     let capa = if c.capa.is_empty() { "a arte do seu jogo (xbs_splash.png)".to_owned() } else { c.capa.clone() };
     let pai = |s: &str| std::path::Path::new(s).parent().map_or(String::new(), |p| p.to_string_lossy().into_owned());
-    let pastas: [(&str, String, Option<Acao>, Option<Acao>, &str); 5] = [
+    let pastas: [Pasta; 5] = [
         ("DADOS (SAVES E LOGS)", c.data_dir.clone(), Some(Acao::EscolherPasta(Campo::Dados)), Some(Acao::Abrir(c.data_dir.clone())), "ABRIR"),
         ("CACHE DE SHADERS", c.cache_dir.clone(), Some(Acao::EscolherPasta(Campo::Cache)), Some(Acao::Abrir(c.cache_dir.clone())), "ABRIR"),
         ("ARQUIVOS DA NVIDIA", c.nvidia_dir.clone(), Some(Acao::EscolherPasta(Campo::Nvidia)), Some(Acao::Abrir(c.nvidia_dir.clone())), "ABRIR"),
-        ("CONFIGURAÇÕES (AS DO F1)", c.menu_file.clone(), None, Some(Acao::Abrir(pai(&c.menu_file))), "ABRIR"),
+        (
+            "CONFIGURAÇÕES (AS DO F1)",
+            c.menu_file.clone(),
+            Some(Acao::EscolherPasta(Campo::Config)),
+            Some(Acao::Abrir(pai(&c.menu_file))),
+            "ABRIR",
+        ),
         ("CAPA", capa, Some(Acao::EscolherCapa), (!c.capa.is_empty()).then_some(Acao::CapaDoJogo), "DO JOGO"),
     ];
+    // Cada pasta ocupa 70 px; o espaço entre elas encolhe na janela baixa para caber o botão de baixo.
+    let passo = ((direita.h - 30.0 - 110.0) / 5.0).clamp(74.0, 86.0);
     let mut y = direita.y + 30.0;
     for (rotulo, caminho, escolher, abrir, nome_abrir) in pastas {
         g.texto(rotulo, Estilo::Botao, Ret::new(direita.x, y, direita.w, 16.0), Alinha::Esq, TEXTO);
@@ -573,10 +599,12 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
             bx += 112.0;
         }
         p.botao(Ret::new(bx, y + 42.0, 104.0, 28.0), nome_abrir, Tipo::Normal, abrir);
-        y += 86.0;
+        y += passo;
     }
-    let arquivo = format!("Configuração do launcher: {}", crate::config::file().display());
-    g.texto(&arquivo, Estilo::Pequeno, Ret::new(direita.x, painel.baixo() - 40.0, direita.w, 16.0), Alinha::Esq, FRACO);
+    let baixo = painel.baixo() - 26.0;
+    p.botao(Ret::new(direita.x, baixo - 58.0, 280.0, 28.0), "TUDO NA PASTA DO LAUNCHER", Tipo::Normal, Some(Acao::PastasDoLauncher));
+    let arquivo = format!("Configuração desta instalação: {}", crate::config::file().display());
+    g.texto(&arquivo, Estilo::Pequeno, Ret::new(direita.x, baixo - 18.0, direita.w, 16.0), Alinha::Esq, FRACO);
 }
 
 /// ATUALIZAÇÕES: a versão instalada, a procura nas Releases do GitHub, o botão de atualizar e o que mudou.

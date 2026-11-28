@@ -200,6 +200,10 @@ pub fn play(cfg: &Launcher) -> Result<String, String> {
     for dir in [&cfg.data_dir, &cfg.cache_dir] {
         std::fs::create_dir_all(dir).map_err(|e| format!("não deu para criar {dir}: {e}"))?;
     }
+    // O F1 grava as configurações sem criar a pasta: ela já tem que existir.
+    if let Some(pasta) = Path::new(&cfg.menu_file).parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(pasta).map_err(|e| format!("não deu para criar {}: {e}", pasta.display()))?;
+    }
     let plan = plan(cfg);
     let logs = Path::new(&cfg.data_dir).join("logs");
     std::fs::create_dir_all(&logs).map_err(|e| format!("não deu para criar {}: {e}", logs.display()))?;

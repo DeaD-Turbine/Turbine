@@ -68,7 +68,7 @@ pub fn get(url: &str, range: Option<(u64, u64)>, follow: bool, progress: &mut dy
         if session.0.is_null() {
             return Err(last_error("WinHttpOpen"));
         }
-        let connect = Handle(WinHttpConnect(session.0, host_w.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT as u16, 0));
+        let connect = Handle(WinHttpConnect(session.0, host_w.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0));
         if connect.0.is_null() {
             return Err(last_error("WinHttpConnect"));
         }
