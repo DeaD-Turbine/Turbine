@@ -117,6 +117,21 @@ fn dentro(caminho: &str, base: &Path) -> bool {
     resto_em(caminho, base).is_some()
 }
 
+/// Se `caminho` fica dentro de `base` (ou é ela), sem diferenciar maiúsculas.
+pub fn dentro_de(caminho: &Path, base: &Path) -> bool {
+    dentro(&caminho.to_string_lossy(), base)
+}
+
+/// Se os dois caminhos são o mesmo, sem diferenciar maiúsculas.
+pub fn mesmo_caminho(a: &Path, b: &Path) -> bool {
+    resto_em(&a.to_string_lossy(), b).is_some_and(|r| r.as_os_str().is_empty())
+}
+
+/// Os padrões desta instalação: o motor em `engine\` e o resto em `acontese\`, na pasta do launcher.
+pub fn padrao_da_pasta() -> Launcher {
+    padrao_em(&exe_dir())
+}
+
 /// `caminho` relativo a `base` quando fica dentro dela ("." para a própria pasta); senão, como está.
 fn relativo_a(caminho: &str, base: &Path) -> String {
     match resto_em(caminho, base) {
@@ -143,8 +158,10 @@ impl Launcher {
     }
 
     /// A configuração da instalação em `base`: a dela, se existe; senão os padrões da pasta, mais o que vale de uma
-    /// configuração antiga (`antiga`): a pasta do jogo, a capa e os caminhos que ficam dentro desta mesma pasta (os de
-    /// fora eram de outra instalação).
+    /// configuração antiga (`antiga`). Dela vêm a pasta do jogo, a capa, os dados, o cache, a NVIDIA e as configurações
+    /// do F1 que ainda existem (onde quer que estejam: são os shaders preparados e os saves de quem atualiza), e o motor
+    /// se ficar dentro desta pasta (o zip traz o dele). O que não existe mais fica no padrão desta pasta. O TUDO NA PASTA
+    /// DO LAUNCHER (`mover`) traz para cá o que ficou fora.
     fn carregar_em(base: &Path, antiga: Option<&Path>) -> Self {
         let ler = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| toml::from_str::<Launcher>(&t).ok());
         let mut cfg = match ler(&base.join(ARQUIVO)) {
@@ -158,15 +175,17 @@ impl Launcher {
                     if !v.capa.is_empty() && Path::new(&v.capa).is_file() {
                         c.capa.clone_from(&v.capa);
                     }
+                    if dentro(&v.engine, base) {
+                        c.engine.clone_from(&v.engine);
+                    }
                     let pares = [
-                        (&mut c.engine, &v.engine),
                         (&mut c.data_dir, &v.data_dir),
                         (&mut c.cache_dir, &v.cache_dir),
                         (&mut c.nvidia_dir, &v.nvidia_dir),
                         (&mut c.menu_file, &v.menu_file),
                     ];
                     for (meu, dela) in pares {
-                        if dentro(dela, base) {
+                        if dentro(dela, base) || (!dela.is_empty() && Path::new(dela).exists()) {
                             meu.clone_from(dela);
                         }
                     }
@@ -217,15 +236,6 @@ impl Launcher {
         let conteudo = toml::to_string_pretty(&guardado).map_err(|e| e.to_string())?;
         let caminho = base.join(ARQUIVO);
         std::fs::write(&caminho, conteudo).map_err(|e| format!("não deu para gravar {}: {e}", caminho.display()))
-    }
-
-    /// Volta o motor, os dados, o cache, a NVIDIA e as configurações para a pasta do launcher (o jogo e a capa ficam).
-    pub fn pastas_do_launcher(&mut self) {
-        let base = exe_dir();
-        let p = padrao_em(&base);
-        (self.engine, self.data_dir, self.cache_dir, self.nvidia_dir, self.menu_file) =
-            (p.engine, p.data_dir, p.cache_dir, p.nvidia_dir, p.menu_file);
-        self.achar(&base);
     }
 
     /// O executável do jogo dentro da pasta do usuário.
@@ -292,6 +302,39 @@ mod tests {
         assert_eq!(g.cache_dir, r"acontese\cache");
         assert_eq!(Launcher::carregar_em(&base, None), cfg);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A v0.2.2 instalada numa pasta, com a configuração antiga apontando os dados para outra (onde estão os shaders
+    /// preparados e os saves): ao atualizar, as pastas que existem continuam; a que não existe vai para o padrão.
+    #[test]
+    fn config_antiga_com_pastas_fora_que_existem() {
+        let base = pasta("fora-base");
+        let fora = pasta("fora-dados");
+        std::fs::create_dir_all(base.join("engine")).unwrap();
+        std::fs::write(base.join("engine").join("victory.exe"), b"MZ").unwrap();
+        for p in ["data", "cache", "config"] {
+            std::fs::create_dir_all(fora.join(p)).unwrap();
+        }
+        std::fs::write(fora.join("config").join("acontese.txt"), "VICTORY_DLSS=quality\r\n").unwrap();
+        let antiga = base.join("launcher.toml");
+        let dela = Launcher {
+            game_dir: String::new(),
+            engine: texto(&fora.join("engine").join("victory.exe")),
+            data_dir: texto(&fora.join("data")),
+            cache_dir: texto(&fora.join("cache")),
+            nvidia_dir: texto(&fora.join("nvidia").join("bin").join("x64")),
+            menu_file: texto(&fora.join("config").join("acontese.txt")),
+            capa: String::new(),
+        };
+        std::fs::write(&antiga, toml::to_string(&dela).unwrap()).unwrap();
+        let cfg = Launcher::carregar_em(&base, Some(&antiga));
+        assert_eq!(cfg.data_dir, dela.data_dir);
+        assert_eq!(cfg.cache_dir, dela.cache_dir);
+        assert_eq!(cfg.menu_file, dela.menu_file);
+        assert_eq!(Path::new(&cfg.nvidia_dir), base.join("acontese").join("nvidia"), "a da NVIDIA não existe mais");
+        assert_eq!(Path::new(&cfg.engine), base.join("engine").join("victory.exe"), "o motor é o que veio com o launcher");
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&fora);
     }
 
     /// Um `victory.exe` solto ao lado do launcher (outro build, na pasta do jogo) não vira o motor sozinho.

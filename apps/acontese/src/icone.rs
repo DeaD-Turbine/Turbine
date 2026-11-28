@@ -51,6 +51,11 @@ fn falhou() -> windows::core::Error {
 }
 
 fn gerar(arte: &Path, destino: &Path) -> windows::core::Result<()> {
+    // A pasta antes de tudo: cada tamanho passa por um PNG gravado ao lado do destino (`png`), e numa instalação nova a
+    // pasta `acontese` ainda não existe.
+    if let Some(p) = destino.parent() {
+        std::fs::create_dir_all(p).map_err(|_| falhou())?;
+    }
     // SAFETY: WIC com objetos nossos; COM iniciado na thread de quem chama.
     unsafe {
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -72,9 +77,6 @@ fn gerar(arte: &Path, destino: &Path) -> windows::core::Result<()> {
             let conv = wic.CreateFormatConverter()?;
             conv.Initialize(&escala, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)?;
             imagens.push((t, png(&wic, &conv, t, destino)?));
-        }
-        if let Some(p) = destino.parent() {
-            let _ = std::fs::create_dir_all(p);
         }
         std::fs::write(destino, ico(&imagens)).map_err(|_| falhou())
     }
@@ -207,6 +209,37 @@ mod tests {
             let lnk = criar_atalho_em(std::path::Path::new(&pasta), &std::env::current_exe().unwrap(), Some(&ico)).unwrap();
             println!("LNK={}", lnk.display());
         }
+    }
+
+    /// Numa instalação nova a pasta `acontese` ainda não existe: o .ico tem que sair mesmo assim (na v0.2.3 não saía,
+    /// porque cada tamanho passa por um PNG gravado ao lado do destino antes de a pasta ser criada).
+    #[test]
+    fn vi_numa_pasta_que_ainda_nao_existe() {
+        use windows::Win32::Graphics::Imaging::{
+            CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone,
+            WICBitmapPaletteTypeMedianCut,
+        };
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        com();
+        let base = std::env::temp_dir().join(format!("acontese-vi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let arte = base.join("xbs_splash.png");
+        // SAFETY: WIC com objetos do teste, na thread com COM.
+        unsafe {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            let quadro = wic.CreateBitmap(256, 256, &GUID_WICPixelFormat32bppBGRA, WICBitmapCacheOnLoad).unwrap();
+            let conv = wic.CreateFormatConverter().unwrap();
+            conv.Initialize(&quadro, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)
+                .unwrap();
+            let dados = super::png(&wic, &conv, 256, &base.join("arte.png")).unwrap();
+            std::fs::write(&arte, dados).unwrap();
+        }
+        let destino = base.join("instalacao").join("acontese").join("icone-vi.ico");
+        super::gerar(&arte, &destino).unwrap();
+        let ico = std::fs::read(&destino).unwrap();
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 6, 0], "6 tamanhos");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

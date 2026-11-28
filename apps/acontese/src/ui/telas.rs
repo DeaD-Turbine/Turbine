@@ -602,7 +602,7 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         y += passo;
     }
     let baixo = painel.baixo() - 26.0;
-    p.botao(Ret::new(direita.x, baixo - 58.0, 280.0, 28.0), "TUDO NA PASTA DO LAUNCHER", Tipo::Normal, Some(Acao::PastasDoLauncher));
+    p.botao(Ret::new(direita.x, baixo - 58.0, 340.0, 28.0), "TRAZER TUDO PARA A PASTA DO LAUNCHER", Tipo::Normal, Some(Acao::PastasDoLauncher));
     let arquivo = format!("Configuração desta instalação: {}", crate::config::file().display());
     g.texto(&arquivo, Estilo::Pequeno, Ret::new(direita.x, baixo - 18.0, direita.w, 16.0), Alinha::Esq, FRACO);
 }
@@ -649,17 +649,35 @@ pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         y += 100.0;
     }
     let pe = painel.baixo() - 92.0;
+    let codigo_y = pe - 102.0;
     if let Some(v) = &a.nova
         && !v.notas.trim().is_empty()
     {
         g.texto("O QUE MUDOU", Estilo::Aba, Ret::new(x, y, 300.0, 18.0), Alinha::Esq, CIANO);
         y += 26.0;
         let notas: String = v.notas.chars().take(1500).collect();
-        let caixa_notas = Ret::new(x, y, largura, (pe - y - 10.0).max(0.0));
+        let caixa_notas = Ret::new(x, y, largura, (codigo_y - y - 12.0).max(0.0));
         g.recortar(caixa_notas);
         g.paragrafo(&notas, Estilo::Corpo, caixa_notas, APAGADO);
         g.soltar();
     }
+
+    // O código aberto: o motor e o launcher, desta versão.
+    g.texto("CÓDIGO ABERTO", Estilo::Aba, Ret::new(x, codigo_y, 300.0, 18.0), Alinha::Esq, CIANO);
+    let sobre = if d.foto.codigo.is_some() {
+        "O motor e o launcher são código aberto (GPL). O código está na pasta codigo-fonte, ao lado do launcher, e o desta versão também fica no GitHub: dá para editar, compilar e mandar melhorias."
+    } else {
+        "O motor e o launcher são código aberto (GPL). O código desta versão fica no GitHub: dá para baixar, editar, compilar e mandar melhorias."
+    };
+    g.paragrafo(sobre, Estilo::Pequeno, Ret::new(x, codigo_y + 24.0, largura, 36.0), APAGADO);
+    let mut bx = x;
+    if let Some(pasta) = &d.foto.codigo {
+        p.botao(Ret::new(bx, codigo_y + 64.0, 262.0, 32.0), "ABRIR A PASTA DO CÓDIGO", Tipo::Normal, Some(Acao::Abrir(pasta.clone())));
+        bx += 274.0;
+    }
+    p.botao(Ret::new(bx, codigo_y + 64.0, 176.0, 32.0), "VER NO GITHUB", Tipo::Normal, Some(Acao::Abrir(atualizar::pagina_do_codigo())));
+    bx += 188.0;
+    p.botao(Ret::new(bx, codigo_y + 64.0, 196.0, 32.0), "BAIXAR O CÓDIGO", Tipo::Normal, Some(Acao::Abrir(atualizar::zip_do_codigo())));
     let explica = if atualizar::configurada() {
         "As versões vêm das Releases do repositório no GitHub. O launcher baixa o pacote e só instala se a assinatura dele bater com a chave embutida aqui: um pacote alterado no caminho é recusado e nada é trocado. Depois de atualizar, ele reabre sozinho."
     } else {

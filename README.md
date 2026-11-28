@@ -41,6 +41,33 @@ cargo build --release -p victory -p acontese
 
 Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe` (o launcher).
 
+## Editar o motor (código aberto)
+
+O código inteiro do motor e do launcher está aqui, sob a GPL. Cada Release traz o da versão dela: o **Source code** da
+página da Release, montado pela tag, é o mesmo dos exes do zip. O launcher abre esse código em **ATUALIZAÇÕES →
+CÓDIGO ABERTO**. Onde fica cada parte:
+
+- `apps/victory`: o motor (`victory.exe`), com a linha de comando, o `play` e o `preload`;
+- `crates/victory-gpu`: os comandos e a memória da GPU do console traduzidos para o D3D12 do PC, o menu F1 e o painel F3;
+- `crates/victory-shader`: a tradução dos shaders do console;
+- `crates/victory-loader`, `victory-hle`, `victory-pe`: rodar o executável do jogo e a API do sistema que ele chama;
+- `crates/victory-game`, `victory-formats`, `victory-pipeline`, `victory-core`: o que é específico do jogo, formatos,
+  conversões em cache e a base comum;
+- `apps/acontese`: o launcher.
+
+Para testar o seu motor, compile (`cargo build --release -p victory`) e, no launcher, vá em **INSTALAÇÃO → MOTOR →
+ESCOLHER PASTA** e aponte para a pasta do seu `victory.exe` (por exemplo `target\release`). Para voltar ao motor que veio
+no zip, escolha a pasta do launcher.
+
+Os shaders preparados valem enquanto o **tradutor** não muda. O cache do motor é amarrado a um hash, e não ao exe.
+Esse hash é feito das fontes de `crates/victory-shader`, do `Cargo.lock` e do `rust-toolchain.toml`
+(`crates/victory-gpu/build.rs`). Mexer no resto do motor não pede preparo novo; mudar dependências pede.
+
+Para contribuir, faça um fork e mande um pull request para a branch `acontese-nvidia`. As atualizações automáticas
+saem das Releases deste repositório e são assinadas pela chave de quem publica. Um fork que quiser as próprias
+atualizações gera o par com `AconteseNvidia.exe --gerar-chave <pasta>` e troca `REPO` e `CHAVE_PUBLICA` em
+`apps/acontese/src/atualizar.rs`.
+
 ## Usar
 
 1. Numa pasta qualquer (pode ser a do jogo), ponha o `AconteseNvidia.exe` e, dentro dela, o `victory.exe` em `engine\`.
@@ -50,7 +77,8 @@ Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe
    - **BAIXAR DA NVIDIA**: ~35 MB do repositório oficial (só os arquivos usados), conferidos pela assinatura;
    - **PREPARAR SHADERS**: traduz os shaders antes de jogar (alguns minutos, uma vez por versão), com a porcentagem e o
      tempo que falta.
-3. **INÍCIO** → **JOGAR**.
+3. **INÍCIO** → **JOGAR**. Com o jogo aberto, o launcher fecha sozinho (fica aberto se o jogo cair logo ao abrir, para
+   mostrar o erro, ou se houver um download ou preparo em andamento).
 
 - **No jogo**: **F1** abre as mesmas configurações do launcher; **SAVE AND RESTART NOW** reabre o jogo pelo launcher;
   **F3** mostra o painel de números.
@@ -64,8 +92,9 @@ Saem `target/release/victory.exe` (o motor) e `target/release/AconteseNvidia.exe
   - arquivos da NVIDIA: `acontese\nvidia\`;
   - configurações (as mesmas do F1): `acontese\config\acontese.txt`.
 
-  Na **INSTALAÇÃO** cada uma pode ir para outra pasta (**ESCOLHER**), e **TUDO NA PASTA DO LAUNCHER** volta tudo para
-  cá. Quem vem da v0.2.2 ou anterior continua com as pastas que já usava, se estavam dentro da pasta do launcher.
+  Na **INSTALAÇÃO** cada uma pode ir para outra pasta (**ESCOLHER**). **TRAZER TUDO PARA A PASTA DO LAUNCHER** move
+  para cá o que estiver fora, com os shaders preparados e os saves. Quem vem da v0.2.2 ou anterior continua com as pastas
+  que já usava.
 
 ## Atualizações
 

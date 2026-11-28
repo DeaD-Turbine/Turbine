@@ -16,6 +16,7 @@ mod dialog;
 mod icone;
 mod install;
 mod launch;
+mod mover;
 mod net;
 mod nvidia;
 mod settings;

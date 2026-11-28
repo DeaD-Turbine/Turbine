@@ -368,6 +368,49 @@ fn motor_id(engine: &Path) -> String {
     }
 }
 
+/// O tradutor de shaders do motor: as sequências de exatamente 64 dígitos hexadecimais gravadas no exe, em ordem e sem
+/// repetir. Entre elas está o `VICTORY_TRANSLATOR` (o BLAKE3 das fontes do tradutor, `crates/victory-gpu/build.rs`), que
+/// é a chave do cache de shaders do motor: um motor novo com o mesmo tradutor serve os mesmos shaders, e um tradutor
+/// novo traduz tudo de novo. As outras sequências são constantes e não mudam de um build para outro. Vazio: sem o motor.
+fn tradutor(engine: &Path) -> String {
+    let Ok(bytes) = std::fs::read(engine) else { return String::new() };
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    let mut achadas: Vec<&[u8]> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !hex(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let comeco = i;
+        while i < bytes.len() && hex(bytes[i]) {
+            i += 1;
+        }
+        if i - comeco == 64 {
+            achadas.push(&bytes[comeco..i]);
+        }
+    }
+    achadas.sort_unstable();
+    achadas.dedup();
+    achadas.iter().map(|s| String::from_utf8_lossy(s)).collect::<Vec<_>>().join(",")
+}
+
+/// [`tradutor`] guardado por motor: a vigia confere o cache a cada 3 s, e ler o exe (11 MB) só vale quando ele muda.
+fn tradutor_guardado(engine: &Path) -> String {
+    static GUARDADO: std::sync::Mutex<Option<(PathBuf, String, String)>> = std::sync::Mutex::new(None);
+    let id = motor_id(engine);
+    let mut g = GUARDADO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((p, i, t)) = g.as_ref()
+        && p == engine
+        && *i == id
+    {
+        return t.clone();
+    }
+    let t = tradutor(engine);
+    *g = Some((engine.to_path_buf(), id, t.clone()));
+    t
+}
+
 /// Se a marca `m` é deste motor. As da v0.2.0 à v0.2.2 ("tamanho data-do-arquivo") valem pelo tamanho: a data do
 /// arquivo mudava a cada extração ou atualização, com o mesmo motor.
 fn mesmo_motor(m: &str, engine: &Path) -> bool {
@@ -391,8 +434,9 @@ fn mesmo_motor(m: &str, engine: &Path) -> bool {
 pub fn marcar_preparo(cache_dir: &Path, engine: &Path, shaders: u64, nao_traduzem: u64, pipelines: u64) -> Result<(), String> {
     let quando = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let texto = format!(
-        "motor={}\nquando={quando}\nshaders={shaders}\nnao_traduzem={nao_traduzem}\npipelines={pipelines}\n",
-        motor_id(engine)
+        "motor={}\ntradutor={}\nquando={quando}\nshaders={shaders}\nnao_traduzem={nao_traduzem}\npipelines={pipelines}\n",
+        motor_id(engine),
+        tradutor_guardado(engine)
     );
     std::fs::write(cache_dir.join(MARCA), texto).map_err(|e| e.to_string())
 }
@@ -401,11 +445,12 @@ pub fn marcar_preparo(cache_dir: &Path, engine: &Path, shaders: u64, nao_traduze
 pub fn estado_cache(cache_dir: &Path, engine: &Path) -> (bool, String) {
     let marca = std::fs::read_to_string(cache_dir.join(MARCA)).unwrap_or_default();
     let campo = |k: &str| marca.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_owned);
+    let preparados = || format!("{} shaders preparados", milhar(campo("shaders").and_then(|s| s.parse().ok()).unwrap_or(0)));
     match campo("motor") {
-        Some(m) if mesmo_motor(&m, engine) => {
-            let n = campo("shaders").and_then(|s| s.parse().ok()).unwrap_or(0);
-            (true, format!("{} shaders preparados", milhar(n)))
-        }
+        Some(m) if mesmo_motor(&m, engine) => (true, preparados()),
+        // Outro motor com o mesmo tradutor: o cache do motor é amarrado ao tradutor, e os shaders continuam valendo.
+        Some(_) if campo("tradutor").is_some_and(|t| !t.is_empty() && t == tradutor_guardado(engine)) => (true, preparados()),
+        Some(_) if campo("tradutor").is_some() => (false, "o motor novo traduz os shaders de outro jeito: prepare de novo".to_owned()),
         Some(_) => (false, "o motor mudou desde o último preparo: prepare de novo".to_owned()),
         None => match contar_arquivos(&cache_dir.join("shaders")) {
             0 => (false, "cache vazio: prepare antes de jogar".to_owned()),
@@ -560,40 +605,53 @@ pub fn preload(
 
 #[cfg(test)]
 mod tests {
-    use super::{Preparo, bytes_a_ler, crc32, estado_cache, ler_zip, marcar_preparo, milhar, motor_id, wanted};
+    use super::{Preparo, bytes_a_ler, crc32, estado_cache, ler_zip, marcar_preparo, milhar, motor_id, tradutor, wanted};
 
-    /// Um "exe" mínimo: MZ, o ponteiro do cabeçalho PE em 0x3C e a data de compilação 8 bytes depois do "PE\0\0".
-    fn exe_falso(data: u32, resto: usize) -> Vec<u8> {
-        let mut b = vec![0u8; 0x100 + resto];
+    /// Um "exe" mínimo: MZ, o ponteiro do cabeçalho PE em 0x3C, a data de compilação 8 bytes depois do "PE\0\0" e o
+    /// hash do tradutor gravado como texto, como o `env!("VICTORY_TRANSLATOR")` fica no motor de verdade.
+    fn exe_falso(data: u32, hash_do_tradutor: &str) -> Vec<u8> {
+        let mut b = vec![0u8; 0x100];
         b[..2].copy_from_slice(b"MZ");
         b[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
         b[0x80..0x84].copy_from_slice(b"PE\0\0");
         b[0x88..0x8c].copy_from_slice(&data.to_le_bytes());
+        b.extend_from_slice(b"VICTORY_TRANSLATOR=");
+        b.extend_from_slice(hash_do_tradutor.as_bytes());
+        b.extend_from_slice(b";0123456789abcdef;fim");
         b
     }
 
-    /// O preparo vale para o mesmo motor mesmo regravado (outra data no arquivo), não vale para outro build, e as
-    /// marcas da v0.2.2 ("tamanho data-do-arquivo") continuam valendo pelo tamanho.
+    /// O preparo vale para o mesmo motor mesmo regravado (outra data no arquivo) e para outro build com o mesmo
+    /// tradutor; não vale com outro tradutor. As marcas da v0.2.2 ("tamanho data-do-arquivo") valem pelo tamanho, e as
+    /// da v0.2.3 (sem o tradutor) só para o mesmo build.
     #[test]
-    fn o_preparo_segue_o_build_do_motor() {
+    fn o_preparo_segue_o_tradutor_do_motor() {
         let dir = std::env::temp_dir().join(format!("acontese-marca-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let motor = dir.join("victory.exe");
-        std::fs::write(&motor, exe_falso(0x6748_1a2b, 64)).unwrap();
-        assert_eq!(motor_id(&motor), format!("pe {} 67481a2b", 0x100 + 64));
+        let (t1, t2) = ("a1".repeat(32), "b2".repeat(32));
+        let tamanho = exe_falso(0, &t1).len();
+        std::fs::write(&motor, exe_falso(0x6748_1a2b, &t1)).unwrap();
+        assert_eq!(motor_id(&motor), format!("pe {tamanho} 67481a2b"));
+        assert_eq!(tradutor(&motor), t1, "só a sequência de exatamente 64 dígitos hex");
         marcar_preparo(&dir, &motor, 25_760, 225, 0).unwrap();
-        assert!(estado_cache(&dir, &motor).0);
+        assert_eq!(estado_cache(&dir, &motor), (true, "25.760 shaders preparados".to_owned()));
         std::thread::sleep(std::time::Duration::from_millis(50));
-        std::fs::write(&motor, exe_falso(0x6748_1a2b, 64)).unwrap();
+        std::fs::write(&motor, exe_falso(0x6748_1a2b, &t1)).unwrap();
         assert!(estado_cache(&dir, &motor).0, "regravado igual: o preparo continua");
-        std::fs::write(&motor, exe_falso(0x6748_ffff, 64)).unwrap();
-        assert!(!estado_cache(&dir, &motor).0, "outro build: prepare de novo");
-        std::fs::write(dir.join("acontese-preparo.txt"), format!("motor={} 1764300000\nshaders=25760\n", 0x100 + 64)).unwrap();
+        std::fs::write(&motor, exe_falso(0x6748_ffff, &t1)).unwrap();
+        assert!(estado_cache(&dir, &motor).0, "outro build com o mesmo tradutor: os shaders continuam valendo");
+        std::fs::write(&motor, exe_falso(0x6749_0000, &t2)).unwrap();
+        assert!(!estado_cache(&dir, &motor).0, "outro tradutor: prepare de novo");
+        std::fs::write(dir.join("acontese-preparo.txt"), format!("motor={tamanho} 1764300000\nshaders=25760\n")).unwrap();
         assert!(estado_cache(&dir, &motor).0, "marca da v0.2.2 com o mesmo tamanho");
         std::fs::write(dir.join("acontese-preparo.txt"), "motor=999 1764300000\nshaders=25760\n").unwrap();
         assert!(!estado_cache(&dir, &motor).0, "marca da v0.2.2 de outro motor");
+        std::fs::write(dir.join("acontese-preparo.txt"), "motor=pe 999 6748ffff\nshaders=25760\n").unwrap();
+        assert!(!estado_cache(&dir, &motor).0, "marca da v0.2.3 de outro build, sem o tradutor");
         assert_eq!(motor_id(&dir.join("nao-existe.exe")), "");
+        assert_eq!(tradutor(&dir.join("nao-existe.exe")), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

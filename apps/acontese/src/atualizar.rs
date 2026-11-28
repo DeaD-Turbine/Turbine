@@ -44,6 +44,16 @@ pub fn pagina_das_releases() -> String {
     format!("https://github.com/{REPO}/releases")
 }
 
+/// O código-fonte desta versão no GitHub (o motor e o launcher, na tag da Release).
+pub fn pagina_do_codigo() -> String {
+    format!("https://github.com/{REPO}/tree/v{}", versao_atual())
+}
+
+/// O zip do código-fonte desta versão, que o GitHub monta da tag.
+pub fn zip_do_codigo() -> String {
+    format!("https://github.com/{REPO}/archive/refs/tags/v{}.zip", versao_atual())
+}
+
 /// "v0.2.10" → (0, 2, 10).
 fn numeros(v: &str) -> Option<(u32, u32, u32)> {
     let v = v.trim().trim_start_matches(['v', 'V']);

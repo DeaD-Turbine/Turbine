@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::config::{self, Launcher};
-use crate::{atualizar, dialog, icone, install, launch, settings};
+use crate::{atualizar, dialog, icone, install, launch, mover, settings};
 use gfx::Ret;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +83,7 @@ pub enum Acao {
     Atualizar,
     CriarAtalhos,
     BaixarMotor,
-    /// Motor, dados, cache, NVIDIA e configurações de volta para a pasta do launcher.
+    /// Move dados, cache, NVIDIA e configurações para a pasta do launcher (com confirmação) e passa a usá-los de lá.
     PastasDoLauncher,
 }
 
@@ -121,6 +121,8 @@ pub struct Foto {
     pub icone: Option<String>,
     /// Se o atalho já está na área de trabalho.
     pub atalho: bool,
+    /// A pasta `codigo-fonte` ao lado do launcher, se existe (o código do motor e do launcher).
+    pub codigo: Option<String>,
 }
 
 /// Uma tarefa em andamento, como a tela mostra.
@@ -164,6 +166,8 @@ struct Comum {
     atualizacao: Mutex<Atualizacao>,
     /// Depois de uma atualização: o launcher novo a abrir e a versão.
     reiniciar: Mutex<Option<(PathBuf, String)>>,
+    /// O jogo abriu: o launcher fecha no próximo quadro.
+    fechar: AtomicBool,
 }
 
 fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -190,6 +194,8 @@ enum Modal {
     Motor,
     Pasta(Campo),
     Capa,
+    /// Confirma o TUDO NA PASTA DO LAUNCHER, mostrando o que vai para onde.
+    Mover,
 }
 
 struct Controle {
@@ -263,6 +269,7 @@ pub fn run(cfg: Launcher, atualizado: Option<String>) {
         atualizar: AtomicBool::new(true),
         atualizacao: Mutex::new(Atualizacao::default()),
         reiniciar: Mutex::new(None),
+        fechar: AtomicBool::new(false),
     });
     if let Some(versao) = atualizado {
         trava(&comum.avisos).push((true, format!("Atualizado para a versão {versao}.")));
@@ -502,6 +509,7 @@ unsafe extern "system" fn janela(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                         "preload" => "O preparo dos shaders está rodando. Fechar agora o interrompe; o que já ficou pronto fica guardado e o próximo preparo continua dali.\n\nFechar mesmo?",
                         "atualizar" => "A atualização está em andamento. Fechar agora a interrompe (os arquivos só são trocados no fim, e voltam como estavam se algo falhar).\n\nFechar mesmo?",
                         "motor" => "O motor está sendo baixado. Fechar agora interrompe o download (o motor só é posto no lugar no fim).\n\nFechar mesmo?",
+                        "mover" => "Os arquivos estão sendo movidos para a pasta do launcher. Fechar agora interrompe: a origem só é apagada depois que tudo foi copiado, então nada se perde, mas a pasta em andamento fica no lugar antigo.\n\nFechar mesmo?",
                         _ => "O download da NVIDIA está em andamento. Fechar agora o interrompe.\n\nFechar mesmo?",
                     };
                     let r = MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("AconteseNvidia"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
@@ -620,7 +628,40 @@ fn modal(hwnd: HWND, m: Modal) {
                 com_app(|a| a.mudar_cfg(|c| c.capa = f, "Capa salva."));
             }
         }
+        Modal::Mover => {
+            let Some(cfg) = com_app(|a| a.cfg.clone()) else { return };
+            let fora: Vec<String> = mudancas(&cfg)
+                .into_iter()
+                .filter(|(_, de, para, _)| !config::mesmo_caminho(de, para) && de.exists())
+                .map(|(nome, de, para, _)| format!("• {nome}: {} → {}", de.display(), para.display()))
+                .collect();
+            let texto = if fora.is_empty() {
+                format!("Tudo passa a usar a pasta do launcher:\n{}\n\nNão há nada fora dela para mover.", config::exe_dir().join("acontese").display())
+            } else {
+                format!(
+                    "Mover para a pasta do launcher, com tudo o que tem dentro (shaders preparados, saves, NVIDIA e configurações):\n\n{}\n\nEntre unidades diferentes pode levar alguns minutos. O jogo precisa estar fechado. Mover agora?",
+                    fora.join("\n")
+                )
+            };
+            // SAFETY: caixa de mensagem da nossa janela, com o `App` livre.
+            let r = unsafe { MessageBoxW(Some(hwnd), &HSTRING::from(texto), w!("AconteseNvidia"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
+            if r == IDYES {
+                com_app(|a| a.comecar_tarefa("mover"));
+            }
+        }
     }
+}
+
+/// O que o TUDO NA PASTA DO LAUNCHER muda: (nome, de onde, para onde, se é um arquivo), dos dados, do cache, da NVIDIA e
+/// das configurações do F1, nessa ordem.
+fn mudancas(cfg: &Launcher) -> Vec<(&'static str, PathBuf, PathBuf, bool)> {
+    let p = config::padrao_da_pasta();
+    vec![
+        ("dados (saves e logs)", PathBuf::from(&cfg.data_dir), PathBuf::from(&p.data_dir), false),
+        ("cache de shaders", PathBuf::from(&cfg.cache_dir), PathBuf::from(&p.cache_dir), false),
+        ("arquivos da NVIDIA", PathBuf::from(&cfg.nvidia_dir), PathBuf::from(&p.nvidia_dir), false),
+        ("configurações do F1", PathBuf::from(&cfg.menu_file), PathBuf::from(&p.menu_file), true),
+    ]
 }
 
 impl App {
@@ -671,6 +712,11 @@ impl App {
         self.atualizacao = trava(&self.s.atualizacao).clone();
         if self.foto.icone.as_deref() != self.icone.as_ref().map(|(c, _, _)| c.as_str()) {
             self.usar_icone_vi();
+        }
+        // O jogo abriu (`jogar`): o launcher fecha.
+        if self.s.fechar.swap(false, Ordering::Relaxed) {
+            // SAFETY: mensagem para a nossa janela.
+            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
         // Atualização instalada: abre o launcher novo e fecha este.
         let reiniciar = trava(&self.s.reiniciar).take();
@@ -973,10 +1019,7 @@ impl App {
             Acao::ProcurarAtualizacao => procurar_atualizacao(self.s.clone()),
             Acao::Atualizar => self.comecar_tarefa("atualizar"),
             Acao::BaixarMotor => self.comecar_tarefa("motor"),
-            Acao::PastasDoLauncher => {
-                let pasta = config::exe_dir();
-                self.mudar_cfg(Launcher::pastas_do_launcher, &format!("Motor, dados, cache, NVIDIA e configurações em {}.", pasta.display()));
-            }
+            Acao::PastasDoLauncher => return Some(Modal::Mover),
             Acao::CriarAtalhos => {
                 let exe = std::env::current_exe().unwrap_or_default();
                 let vi = self.foto.icone.as_deref().map(Path::new);
@@ -1025,12 +1068,25 @@ impl App {
         }
     }
 
+    /// Abre o jogo e, com ele de pé, fecha o launcher: o jogo não depende dele (fica fora do job do preparo, e o SAVE
+    /// AND RESTART do F1 reabre pelo próprio exe, com `--play`). Fica aberto se o jogo cair logo ao abrir (para mostrar
+    /// o erro) ou se houver uma tarefa em andamento.
     fn jogar(&mut self) {
         self.avisar(true, "Abrindo o jogo…");
         let (s, cfg) = (self.s.clone(), self.cfg.clone());
         std::thread::spawn(move || {
             let aviso = match launch::play(&cfg) {
-                Ok(t) => (true, format!("Jogo aberto: {t}")),
+                Ok(t) => {
+                    std::thread::sleep(Duration::from_secs(3));
+                    if !launch::game_running() {
+                        (false, "O jogo fechou logo ao abrir: veja o LOG.".to_owned())
+                    } else if trava(&s.tarefa).is_some() {
+                        (true, format!("Jogo aberto: {t}. O launcher fica aberto até a tarefa em andamento terminar."))
+                    } else {
+                        s.fechar.store(true, Ordering::Relaxed);
+                        (true, format!("Jogo aberto: {t}"))
+                    }
+                }
                 Err(e) => (false, e),
             };
             trava(&s.avisos).push(aviso);
@@ -1050,6 +1106,7 @@ impl App {
                 "nvidia" => "Baixando os arquivos oficiais da NVIDIA",
                 "atualizar" => "Atualizando o AconteseNvidia",
                 "motor" => "Baixando o motor do GitHub",
+                "mover" => "Trazendo tudo para a pasta do launcher",
                 _ => "Preparando os shaders",
             };
             *t = Some(Tarefa { nome, titulo: titulo.to_owned(), texto: "começando…".to_owned(), ..Tarefa::default() });
@@ -1060,6 +1117,7 @@ impl App {
             "nvidia" => std::thread::spawn(move || tarefa_nvidia(&s, &cfg)),
             "atualizar" => std::thread::spawn(move || tarefa_atualizar(&s, &cfg)),
             "motor" => std::thread::spawn(move || tarefa_motor(&s, &cfg)),
+            "mover" => std::thread::spawn(move || tarefa_mover(&s, &cfg)),
             _ => std::thread::spawn(move || tarefa_preparar(&s, &cfg)),
         };
     }
@@ -1135,6 +1193,66 @@ fn tarefa_motor(s: &Comum, cfg: &Launcher) {
     match resultado {
         Ok(tag) => terminar_tarefa(s, true, format!("Motor da {tag} instalado em {} (assinatura conferida).", destino.display())),
         Err(e) => terminar_tarefa(s, false, format!("Motor: {e}")),
+    }
+}
+
+/// TUDO NA PASTA DO LAUNCHER: move os dados, o cache, a NVIDIA e as configurações do F1 para a pasta do launcher
+/// (`mover`) e passa a usá-los de lá; o motor volta a ser o `engine\victory.exe` dela, se existe. O que não deu para
+/// mover continua sendo usado de onde está: nada some de vista.
+fn tarefa_mover(s: &Comum, cfg: &Launcher) {
+    if launch::game_running() {
+        terminar_tarefa(s, false, "Feche o jogo antes de mover os arquivos.".to_owned());
+        return;
+    }
+    let inicio = Instant::now();
+    let mut erros = Vec::new();
+    for (i, (nome, de, para, arquivo)) in mudancas(cfg).into_iter().enumerate() {
+        if let Some(t) = trava(&s.tarefa).as_mut() {
+            t.texto = format!("{nome}…");
+            t.fracao = None;
+            t.segundos = inicio.elapsed().as_secs();
+        }
+        let resultado = if arquivo {
+            mover::mover_arquivo(&de, &para)
+        } else {
+            mover::mover_pasta(&de, &para, &mut |feitos, total| {
+                if let Some(t) = trava(&s.tarefa).as_mut() {
+                    t.texto = format!("{nome}: {} de {}", tamanho(feitos), tamanho(total));
+                    t.fracao = (total > 0).then(|| feitos as f32 / total as f32);
+                    t.segundos = inicio.elapsed().as_secs();
+                }
+            })
+        };
+        match resultado {
+            Ok(()) => {
+                if !config::mesmo_caminho(&de, &para) {
+                    mover::limpar_vazias(&de);
+                }
+                // Só o que mudou; o resto da configuração (o jogo, a capa) fica como está agora.
+                let novo = para.to_string_lossy().into_owned();
+                let mut c = trava(&s.cfg);
+                match i {
+                    0 => c.data_dir = novo,
+                    1 => c.cache_dir = novo,
+                    2 => c.nvidia_dir = novo,
+                    _ => c.menu_file = novo,
+                }
+            }
+            Err(e) => erros.push(format!("{nome}: {e}")),
+        }
+    }
+    let gravou = {
+        let mut c = trava(&s.cfg);
+        let nosso = config::exe_dir().join("engine").join("victory.exe");
+        if nosso.is_file() {
+            c.engine = nosso.to_string_lossy().into_owned();
+        }
+        c.save()
+    };
+    match (erros.is_empty(), gravou) {
+        (true, Ok(())) => terminar_tarefa(s, true, format!("Tudo na pasta do launcher: {}.", config::nossa().display())),
+        (_, Err(e)) => terminar_tarefa(s, false, format!("Os arquivos foram movidos, mas a configuração não foi gravada: {e}")),
+        (false, Ok(())) => terminar_tarefa(s, false, format!("Movido o que deu; o resto continua onde estava. {}", erros.join(" · "))),
     }
 }
 
@@ -1283,6 +1401,7 @@ fn fotografar(cfg: &Launcher, ocupado: Option<&str>, placa: Option<String>) -> F
         capa: escolher_capa(cfg),
         icone: icone::do_jogo(&cfg.game_dir).map(|p| p.to_string_lossy().into_owned()),
         atalho: icone::tem_atalho(),
+        codigo: Some(config::exe_dir().join("codigo-fonte")).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()),
     }
 }
 
