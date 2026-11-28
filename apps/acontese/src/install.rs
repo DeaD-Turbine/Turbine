@@ -436,9 +436,17 @@ pub fn preload(
     let mut contado = Instant::now();
     let mut avisado: Option<Instant> = None;
     let (mut fase, mut fase_desde) = (1u8, Instant::now());
+    // O que o motor diz (o andamento e, no fim, os shaders que não traduzem e por quê) fica num .txt ao lado do log.
+    let mut saida = std::fs::File::create(log.with_extension("txt")).ok();
     loop {
         let mudou = match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(l) => prep.linha(&l),
+            Ok(l) => {
+                if let Some(f) = saida.as_mut() {
+                    use std::io::Write;
+                    let _ = writeln!(f, "{l}");
+                }
+                prep.linha(&l)
+            }
             Err(RecvTimeoutError::Timeout) => false,
             Err(RecvTimeoutError::Disconnected) => break,
         };

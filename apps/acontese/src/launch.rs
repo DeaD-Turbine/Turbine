@@ -78,11 +78,9 @@ pub fn plan(cfg: &Launcher) -> Plan {
         dlss = get("VICTORY_MENU_DLSS")
             .filter(|d| ["quality", "balanced", "performance", "dlaa", "ultraperformance", "off"].contains(d))
             .unwrap_or("quality");
-        fg = get("VICTORY_MENU_FRAMEGEN").and_then(|f| f.parse::<u32>().ok()).unwrap_or(2);
-        if fg > 2 {
-            notes.push(format!("geração de quadros {fg}x gravada: na RTX 40 o oficial é 2x (usando 2x)"));
-            fg = 2;
-        }
+        // 2x a 6x, como o F1 do jogo: o motor pede à placa o máximo que ela gera e usa no máximo isso
+        // (`streamline.rs` `num_frames_to_generate_max`: 2x numa RTX 40, até 6x numa RTX 50).
+        fg = get("VICTORY_MENU_FRAMEGEN").and_then(|f| f.parse::<u32>().ok()).unwrap_or(2).min(6);
         if fg == 1 {
             fg = 2;
         }
@@ -151,7 +149,11 @@ pub fn plan(cfg: &Launcher) -> Plan {
         (Ok(()), mode) => format!(
             "{console_name} · DLSS {} · {}",
             mode.to_uppercase(),
-            if fg >= 2 { "geração de quadros 2x" } else { "geração de quadros pronta (F1 liga)" }
+            match fg {
+                0 => "geração de quadros pronta (F1 liga)".to_owned(),
+                2 => "geração de quadros 2x".to_owned(),
+                n => format!("geração de quadros até {n}x (acima de 2x só na RTX 50)"),
+            }
         ),
         (Err(_), _) => format!("{console_name} · sem DLSS (arquivos da NVIDIA ausentes)"),
     };

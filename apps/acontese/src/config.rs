@@ -20,6 +20,9 @@ pub struct Launcher {
     pub nvidia_dir: String,
     /// As configurações, linhas `VICTORY_X=valor`: o launcher e o menu F1 do jogo leem e gravam o mesmo arquivo.
     pub menu_file: String,
+    /// Uma imagem escolhida para a capa; vazio = a arte da cópia do usuário (`xbs_splash.png` do pacote do Xbox), lida
+    /// da pasta do jogo dele. Nada do jogo vai no launcher.
+    pub capa: String,
 }
 
 impl Default for Launcher {
@@ -33,6 +36,7 @@ impl Default for Launcher {
             cache_dir: s(base.join("cache")),
             nvidia_dir: s(base.join("nvidia").join("bin").join("x64")),
             menu_file: s(base.join("config").join("acontese.txt")),
+            capa: String::new(),
         }
     }
 }
@@ -46,11 +50,6 @@ pub fn exe_dir() -> PathBuf {
 pub fn file() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map_or_else(exe_dir, PathBuf::from);
     base.join("AconteseNvidia").join("launcher.toml")
-}
-
-/// Os dados do WebView2 (o cache da tela), fora da pasta do launcher: `%LOCALAPPDATA%\AconteseNvidia\WebView2`.
-pub fn webview_dir() -> PathBuf {
-    file().with_file_name("WebView2")
 }
 
 impl Launcher {
