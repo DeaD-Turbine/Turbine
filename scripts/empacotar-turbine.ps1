@@ -41,7 +41,7 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $leiame = @"
 Turbine v$Versao
-https://github.com/Rafa23xz/Turbine
+https://github.com/DeaD-Turbine/Turbine
 
 1. Extraia TUDO deste zip numa pasta sua, que pode ser a do jogo (botão direito no zip >
    Extrair Tudo). Ficam:
@@ -60,7 +60,7 @@ ele está): ele baixa das Releases do GitHub e confere a assinatura. As próxima
 pelo botão ATUALIZAR, com o launcher e o motor, sem perder os shaders preparados.
 
 Código aberto: o motor e o launcher são GPL. O código desta versão (o mesmo destes exes) fica em
-https://github.com/Rafa23xz/Turbine/tree/v$Versao e no "Source code" da Release. O
+https://github.com/DeaD-Turbine/Turbine/tree/v$Versao e no "Source code" da Release. O
 launcher o abre em ATUALIZAÇÕES > CÓDIGO ABERTO. Para testar um motor seu, em INSTALAÇÃO > MOTOR
 > ESCOLHER PASTA, aponte para a pasta do seu victory.exe.
 
