@@ -29,8 +29,29 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"), ("VICTORY_AMBIENT", "0.8"), ("VICTORY_AMBIENT_AIR", "1.5"), ("VICTORY_AMBIENT_SPECULAR", "1"),
     ("VICTORY_EARLY_DEPTH", "1"), ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"), ("VICTORY_PIPELINE_BOOK", "1"),
     ("VICTORY_TEXTURE_ROOM_PERCENT", "86"), ("VICTORY_UPLOAD_LOW", "0"), ("VICTORY_LOG", "warn"),
-    ("VICTORY_LAND_ASIDE", "1"), ("VICTORY_PRELUDE_AHEAD", "1"), ("VICTORY_LIST_CLOSED_POOL", "1"),
+    // Do `victory play` novo do VIctory-NVIDIA (f4608f0): as passadas de textura do quadro juntas, as threads
+    // ajudantes acordadas no começo de cada envio e acima da prioridade normal, e a pilha de memória (skornuta):
+    // slots de textura sem uso devolvidos, alocadores velhos trocados, buffers pequenos dividindo a memória da placa.
+    ("VICTORY_TEXSPK_PASS_MS", "8"), ("VICTORY_PASSES_HOT", "1"), ("VICTORY_HELPER_PRIORITY", "1"),
+    ("VICTORY_SLOT_EVICT", "1"), ("VICTORY_ALLOCATOR_TRIM", "1"), ("VICTORY_BUDGET_PACK", "1"),
+    ("VICTORY_LAND_ASIDE", "1"), ("VICTORY_LIST_CLOSED_POOL", "1"),
 ];
+
+/// Quantos segundos a primeira partida de um motor novo joga antes de reiniciar sozinha (o `WARMUP_SECONDS` do
+/// play.rs do fork): com a geração de quadros pronta, a primeira partida de um exe novo fica presa em 14 fps
+/// (#515, #574 do VIctory-NVIDIA), e as seguintes não.
+const WARMUP_SECONDS: u32 = 10;
+
+/// A marca de que este motor (o arquivo, pelo tamanho e pela data) já teve a partida de aquecimento:
+/// `<dados>\warmed\<16 hex>`. `None`: o arquivo não pôde ser lido.
+fn warmup_mark(data_dir: &Path, engine: &Path) -> Option<std::path::PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(engine).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    meta.len().hash(&mut h);
+    meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos().hash(&mut h);
+    Some(data_dir.join("warmed").join(format!("{:016x}", h.finish())))
+}
 
 /// Do arquivo de configurações nunca valem: o que baixa ou carrega coisa de terceiros (MFG Unlocker, FSR da AMD,
 /// SDKs), o que só o launcher decide (DLSS, geração de quadros, pastas) e as escolhas do menu (`MENU_*`), tratadas à parte.
@@ -123,6 +144,22 @@ pub fn plan(cfg: &Launcher) -> Plan {
             continue;
         }
         if x.is_empty() { v.remove(k) } else { v.insert(k.clone(), x.clone()) };
+    }
+    // A primeira partida deste motor com a geração de quadros pronta: joga um pouco e reinicia sozinha uma vez
+    // (o motor grava a marca antes de reiniciar pelo `--play`, que então não aquece de novo).
+    if v.get("VICTORY_FRAMEGEN").is_some_and(|x| x == "1")
+        && let Some(mark) = warmup_mark(Path::new(&cfg.data_dir), Path::new(&cfg.engine))
+    {
+        if mark.exists() {
+            v.remove("VICTORY_WARMUP_RESTART");
+        } else {
+            if let Some(dir) = mark.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            set(&mut v, "VICTORY_WARMUP_RESTART", &WARMUP_SECONDS.to_string());
+            set(&mut v, "VICTORY_WARMUP_MARK", &mark.to_string_lossy());
+            notes.push(format!("primeira partida deste motor: reinicia sozinha {WARMUP_SECONDS} s depois de entrar no mundo"));
+        }
     }
     // Para o menu F1: onde gravar, como reiniciar (este launcher, `--play`) e o que mostrar como escolha atual.
     let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
