@@ -46,36 +46,36 @@ const LINES: u32 = ROWS as u32 + 9;
 /// The action that preloads shaders, and what is said of it while it is picked.
 const PRELOAD: usize = 2;
 const ABOUT_PRELOAD: [&str; 3] = [
-    "MAKES EVERY SHADER AHEAD, THEN STARTS THE GAME AGAIN.",
-    "TAKES A WHILE: MAYBE A LONG TIME, DEPENDING ON HARDWARE.",
-    "A LATER UPDATE OF THIS BUILD MAY NEED A NEW PRELOAD.",
+    "PREPARA TODOS OS SHADERS, DEPOIS REINICIA O JOGO.",
+    "DEMORA: PODE SER BASTANTE, CONFORME O HARDWARE.",
+    "UMA ATUALIZACAO FUTURA PODE PEDIR NOVA PREPARACAO.",
 ];
 /// The actions that export and import the game's save (`crate::save_share`), and what is said
 /// of them while they are picked.
 const EXPORT: usize = 4;
 const IMPORT: usize = 5;
 const ABOUT_EXPORT: [&str; 3] = [
-    "MAKES A ZIP OF YOUR SAVE IN SAVES, IN THE FOLDER OF",
-    "GAME_SCARLETT_MASTER.EXE. SEND THAT ZIP TO SHARE IT.",
-    "YOUR SAVE STAYS AS IT IS. GAME SETTINGS ARE LEFT OUT.",
+    "CRIA UM ZIP DO SEU SAVE EM SAVES, NA PASTA DO",
+    "GAME_SCARLETT_MASTER.EXE. MANDE ESSE ZIP PARA PASSAR.",
+    "SEU SAVE FICA COMO ESTA. AS OPCOES DO JOGO FICAM FORA.",
 ];
 const ABOUT_IMPORT: [&str; 3] = [
-    "PUT A SAVE ZIP INTO SAVES, IN THE FOLDER OF",
-    "GAME_SCARLETT_MASTER.EXE, THEN PRESS ENTER HERE AND",
-    "PICK IT FROM THE LIST. YOUR GAME SETTINGS ARE KEPT.",
+    "PONHA UM ZIP DE SAVE EM SAVES, NA PASTA DO",
+    "GAME_SCARLETT_MASTER.EXE, DEPOIS APERTE ENTER AQUI E",
+    "ESCOLHA NA LISTA. AS OPCOES DO JOGO SAO MANTIDAS.",
 ];
 /// The list IMPORT SAVE opens: the saves in `Saves`, then a line back to the settings.
-const PICK_TITLE: &str = "IMPORT SAVE                       ESC GOES BACK";
-const PICK_HELP: &str = "UP/DOWN PICK  ENTER TWICE IMPORTS IT";
-const PICK_NONE: &str = "  NONE YET: PUT A SAVE ZIP INTO SAVES IN THE GAME FOLDER";
-const PICK_BACK: &str = "BACK TO THE SETTINGS";
+const PICK_TITLE: &str = "IMPORTAR SAVE                         ESC VOLTA";
+const PICK_HELP: &str = "CIMA/BAIXO ESCOLHE  ENTER DUAS VEZES IMPORTA";
+const PICK_NONE: &str = "  NENHUM: PONHA UM ZIP DE SAVE EM SAVES NA PASTA DO JOGO";
+const PICK_BACK: &str = "VOLTAR AS CONFIGURACOES";
 const ABOUT_PICK: [&str; 3] = [
-    "THE SAVE ZIPS IN SAVES, IN THE GAME FOLDER, NEWEST FIRST.",
-    "ENTER TWICE: THE GAME RESTARTS WITH THE SAVE PICKED.",
-    "YOUR OLD SAVE IS ZIPPED INTO SAVES FIRST, SO IT IS KEPT.",
+    "ZIPS DE SAVE EM SAVES, NA PASTA DO JOGO, MAIS NOVOS ANTES.",
+    "ENTER DUAS VEZES: O JOGO REINICIA COM O SAVE ESCOLHIDO.",
+    "SEU SAVE ANTIGO VAI ANTES PARA UM ZIP EM SAVES E FICA.",
 ];
 /// The note after the first Enter on a save in the list: the second one imports it.
-const CONFIRM_IMPORT: &str = "ENTER AGAIN: IMPORT IT AND RESTART THE GAME";
+const CONFIRM_IMPORT: &str = "ENTER DE NOVO: IMPORTA E REINICIA O JOGO";
 /// The longest save name shown in the list.
 const IMPORT_NAME: usize = 56;
 
@@ -91,24 +91,24 @@ fn shown_name(name: &str) -> String {
 /// The setting that turns MFG Unlocker on, and what is said of it while it is picked.
 const MFG: &str = "VICTORY_MFG_UNLOCKER";
 const ABOUT_MFG: [&str; 3] = [
-    "A MOD, NOT OURS: DLSS FRAME GEN ON RTX 20 AND 30 CARDS.",
-    "ON: DOWNLOADED FROM ITS GITHUB AT THE NEXT START, THEN RUN.",
-    "NVIDIA DOES NOT SUPPORT IT. IF THE GAME FAILS, TURN IT OFF.",
+    "UM MOD DE TERCEIROS: DLSS FRAME GEN NAS RTX 20 E 30.",
+    "LIGADO: BAIXADO DO GITHUB DELE NO PROXIMO INICIO E USADO.",
+    "A NVIDIA NAO DA SUPORTE. SE O JOGO FALHAR, DESLIGUE.",
 ];
 /// The DLSS setting, and what is said while it is picked on in a start without NVIDIA's files.
 const DLSS: &str = "VICTORY_MENU_DLSS";
 const ABOUT_NO_DLSS: [&str; 3] = [
-    "THE NVIDIA DLSS FILES ARE NOT ON THIS PC YET: THEY ARE",
-    "DOWNLOADED FROM NVIDIA ON GITHUB AT THE NEXT START",
-    "(ABOUT 70 MB, ONCE). SAVE AND RESTART NOW DOES IT.",
+    "OS ARQUIVOS DO NVIDIA DLSS AINDA NAO ESTAO NO PC: SAO",
+    "BAIXADOS DA NVIDIA NO GITHUB NO PROXIMO INICIO",
+    "(CERCA DE 70 MB, UMA VEZ). SALVAR E REINICIAR FAZ ISSO.",
 ];
 /// Frame generation that this run did not start with: it is made ready only at a start with it
 /// on (a start with it ready but off held some PCs at 14 fps, #515, #574), so turning it on takes
 /// a restart; a run started with it on changes it, or turns it off, live.
 const ABOUT_FRAMEGEN_RESTART: [&str; 3] = [
-    "RESTART REQUIRED TO ENABLE FRAME GENERATION: THIS RUN",
-    "STARTED WITHOUT IT. SAVE AND RESTART NOW TURNS IT ON.",
-    "AFTER THAT IT CHANGES, OR TURNS OFF, LIVE.",
+    "PRECISA REINICIAR PARA LIGAR A GERACAO DE QUADROS: ESTA",
+    "PARTIDA COMECOU SEM ELA. SALVAR E REINICIAR AGORA LIGA.",
+    "DEPOIS DISSO ELA MUDA, OU DESLIGA, NA HORA.",
 ];
 const FRAMEGEN: &str = "VICTORY_MENU_FRAMEGEN";
 /// The console, and the picture row of each: only the one of the console picked is shown.
@@ -120,14 +120,14 @@ const S_RES: &str = "VICTORY_MENU_S_RES";
 /// a division by zero in the title, 2026-11-28), so with DLSS off the scene stays at 720.
 const S_MODES: [(&str, &str); 4] = [("1080", "dlaa"), ("720", "quality"), ("626", "balanced"), ("540", "performance")];
 const ABOUT_S_RES: [&str; 3] = [
-    "THE SIZE THE GAME RENDERS AT. THE PICTURE IS 1920X1080.",
-    "OTHER THAN 720 NEEDS DLSS: THIS SETS ITS MODE (1080 IS",
-    "DLAA, 720 QUALITY, 626 BALANCED, 540 PERFORMANCE).",
+    "O TAMANHO EM QUE O JOGO RENDERIZA. A IMAGEM E 1920X1080.",
+    "FORA 720 PRECISA DO DLSS: ISTO DEFINE O MODO (1080 E",
+    "DLAA, 720 QUALIDADE, 626 EQUILIBRADO, 540 DESEMPENHO).",
 ];
 /// The note after the first Enter on it: the second one does it.
-const CONFIRM_PRELOAD: &str = "ENTER AGAIN: SAVE, CLOSE THE GAME AND PRELOAD";
+const CONFIRM_PRELOAD: &str = "ENTER DE NOVO: SALVA, FECHA O JOGO E PREPARA";
 /// The last line of the box: where this build comes from.
-const REPO: &str = "GITHUB.COM/TRUSTNO1-CODER/VICTORY-NVIDIA";
+const REPO: &str = "GITHUB.COM/DEAD-TURBINE/TURBINE";
 const RIM: u32 = 4;
 const UPLOADS: usize = 4;
 
@@ -140,79 +140,79 @@ struct Item {
     live: bool,
 }
 
-const ON_UNSET: &[(&str, &str)] = &[("1", "ON"), ("", "OFF")];
-const UNSET_ON: &[(&str, &str)] = &[("", "OFF"), ("1", "ON")];
-const STAGES: &[(&str, &str)] = &[("2", "2"), ("1", "1"), ("0", "0 OFF")];
+const ON_UNSET: &[(&str, &str)] = &[("1", "LIGADO"), ("", "DESLIGADO")];
+const UNSET_ON: &[(&str, &str)] = &[("", "DESLIGADO"), ("1", "LIGADO")];
+const STAGES: &[(&str, &str)] = &[("2", "2"), ("1", "1"), ("0", "0 DESLIGADO")];
 
 /// The first value of each is what the launcher starts with.
 #[rustfmt::skip]
 const ITEMS: &[Item] = &[
     // The launcher's own choices.
-    Item { var: "VICTORY_MENU_DLSS", label: "DLSS", values: &[("quality", "QUALITY"), ("balanced", "BALANCED"), ("performance", "PERFORMANCE"), ("dlaa", "DLAA (NATIVE)"), ("off", "OFF")], live: false },
-    Item { var: "VICTORY_MENU_FRAMEGEN", label: "FRAME GENERATION", values: &[("0", "OFF"), ("2", "2X"), ("3", "3X"), ("4", "4X"), ("5", "5X"), ("6", "6X (MOST)")], live: false },
+    Item { var: "VICTORY_MENU_DLSS", label: "DLSS", values: &[("quality", "QUALIDADE"), ("balanced", "EQUILIBRADO"), ("performance", "DESEMPENHO"), ("dlaa", "DLAA (NATIVO)"), ("off", "DESLIGADO")], live: false },
+    Item { var: "VICTORY_MENU_FRAMEGEN", label: "GERACAO DE QUADROS", values: &[("0", "DESLIGADO"), ("2", "2X"), ("3", "3X"), ("4", "4X"), ("5", "5X"), ("6", "6X (MAXIMO)")], live: false },
     // DLSS Frame Generation where it runs (RTX 40 and later), else AMD's FSR 3 (2X only).
-    Item { var: "VICTORY_MENU_FG_TYPE", label: "FRAME GEN TYPE", values: &[("auto", "AUTO"), ("dlss", "DLSS"), ("fsr", "FSR 3 (OLDER CARDS)")], live: false },
+    Item { var: "VICTORY_MENU_FG_TYPE", label: "TIPO DE GERACAO", values: &[("auto", "AUTOMATICO"), ("dlss", "DLSS"), ("fsr", "FSR 3 (PLACAS ANTIGAS)")], live: false },
     // Someone else's mod (apps\victory\src\play.rs): downloaded at the next start, then loaded.
     Item { var: MFG, label: "MFG UNLOCKER (MOD, RTX 20/30)", values: UNSET_ON, live: false },
-    Item { var: "VICTORY_MENU_FPS", label: "FRAME RATE CAP", values: &[("1000", "NONE"), ("120", "120"), ("60", "60"), ("30", "30 (THE GAME)")], live: false },
-    Item { var: "VICTORY_FPS_LINE", label: "FPS AT THE TOP", values: &[("1", "ON"), ("0", "OFF")], live: true },
-    Item { var: "VICTORY_PANEL", label: "STATS PANEL (F3)", values: &[("0", "OFF"), ("1", "ON")], live: true },
-    Item { var: "VICTORY_FULLSCREEN", label: "FULLSCREEN (NO BORDER)", values: UNSET_ON, live: false },
-    Item { var: "VICTORY_MOUSE_CAPTURE", label: "MOUSE CAPTURE", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_MENU_FPS", label: "LIMITE DE FPS", values: &[("1000", "NENHUM"), ("120", "120"), ("60", "60"), ("30", "30 (O DO JOGO)")], live: false },
+    Item { var: "VICTORY_FPS_LINE", label: "FPS NO TOPO", values: &[("1", "LIGADO"), ("0", "DESLIGADO")], live: true },
+    Item { var: "VICTORY_PANEL", label: "PAINEL DE DADOS (F3)", values: &[("0", "DESLIGADO"), ("1", "LIGADO")], live: true },
+    Item { var: "VICTORY_FULLSCREEN", label: "TELA CHEIA (SEM BORDA)", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_MOUSE_CAPTURE", label: "PRENDER O MOUSE", values: UNSET_ON, live: false },
     // Keys and sensitivity in bindings.ini in %LOCALAPPDATA%\victory (apps\victory\src\play.rs).
-    Item { var: "VICTORY_MNK", label: "MOUSE AND KEYBOARD", values: UNSET_ON, live: false },
-    Item { var: "VICTORY_IME_ENGLISH", label: "ENGLISH KEYBOARD", values: UNSET_ON, live: false },
-    Item { var: "VICTORY_MENU_CONSOLE", label: "CONSOLE", values: &[("series-x", "SERIES X"), ("series-s", "SERIES S (FASTER)")], live: false },
-    Item { var: X_RES, label: "SERIES X PICTURE", values: &[("1440", "2560X1440"), ("1080to1440", "1080P TO 1440P"), ("4k", "3840X2160")], live: false },
+    Item { var: "VICTORY_MNK", label: "MOUSE E TECLADO", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_IME_ENGLISH", label: "TECLADO EM INGLES", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_MENU_CONSOLE", label: "CONSOLE", values: &[("series-x", "SERIES X"), ("series-s", "SERIES S (MAIS RAPIDO)")], live: false },
+    Item { var: X_RES, label: "IMAGEM DO SERIES X", values: &[("1440", "2560X1440"), ("1080to1440", "1080P PARA 1440P"), ("4k", "3840X2160")], live: false },
     // In place of SERIES X PICTURE when CONSOLE is Series S.
-    Item { var: S_RES, label: "SERIES S PICTURE", values: &[("1080", "1920X1080 (DLAA)"), ("720", "1280X720 (THE GAME)"), ("626", "1113X626"), ("540", "960X540 (FASTEST)")], live: false },
+    Item { var: S_RES, label: "IMAGEM DO SERIES S", values: &[("1080", "1920X1080 (DLAA)"), ("720", "1280X720 (O DO JOGO)"), ("626", "1113X626"), ("540", "960X540 (MAIS RAPIDO)")], live: false },
     // The layer's switches.
-    Item { var: "VICTORY_DLSS_PRESET", label: "DLSS MODEL", values: &[("", "DEFAULT"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")], live: false },
-    Item { var: "VICTORY_AMBIENT", label: "LIGHT ESTIMATE", values: &[("0.8", "0.8"), ("1", "1"), ("0.5", "0.5"), ("", "OFF")], live: false },
-    Item { var: "VICTORY_AMBIENT_SPECULAR", label: "REFLECTION ESTIMATE", values: ON_UNSET, live: false },
-    Item { var: "VICTORY_AMBIENT_AIR", label: "FOG CAP", values: &[("1.5", "1.5"), ("1", "1"), ("2", "2"), ("", "NONE")], live: false },
-    Item { var: "VICTORY_BVH_BUILDER", label: "RAY TRACING (SLOW, BROKEN)", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_DLSS_PRESET", label: "MODELO DO DLSS", values: &[("", "PADRAO"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")], live: false },
+    Item { var: "VICTORY_AMBIENT", label: "ESTIMATIVA DE LUZ", values: &[("0.8", "0.8"), ("1", "1"), ("0.5", "0.5"), ("", "DESLIGADO")], live: false },
+    Item { var: "VICTORY_AMBIENT_SPECULAR", label: "ESTIMATIVA DE REFLEXOS", values: ON_UNSET, live: false },
+    Item { var: "VICTORY_AMBIENT_AIR", label: "LIMITE DA NEBLINA", values: &[("1.5", "1.5"), ("1", "1"), ("2", "2"), ("", "NENHUM")], live: false },
+    Item { var: "VICTORY_BVH_BUILDER", label: "RAY TRACING (LENTO, QUEBRADO)", values: UNSET_ON, live: false },
     // On unless "0": a file saved by an earlier version holds an empty value (its OFF) or "1",
     // and both start it on, so nobody keeps it off from before by accident (2026-11-27).
-    Item { var: "VICTORY_WATER_LIGHT", label: "WATER LIGHT", values: &[("", "ON"), ("0", "OFF")], live: false },
-    Item { var: "VICTORY_LEAVE_OUT", label: "HEAT HAZE AND DECAL DEFRAG", values: &[("02384a60fda6f2d0,731a39171b568298", "LEFT OUT"), ("", "RUN (SLOWER, SMEARS)")], live: false },
-    Item { var: "VICTORY_EARLY_DEPTH", label: "EARLY DEPTH TEST", values: ON_UNSET, live: false },
-    Item { var: "VICTORY_WC_NO_BACK", label: "SKIP BIG COPY-BACKS", values: ON_UNSET, live: false },
-    Item { var: "VICTORY_SOFT_VIEWS", label: "SOFT VIEWS (NO CUT FREEZES)", values: &[("copies", "ON"), ("", "OFF")], live: false },
-    Item { var: "VICTORY_TEXTURE_NO_WAIT", label: "TEXTURE NO WAIT", values: ON_UNSET, live: false },
-    Item { var: "VICTORY_RELAY", label: "RELAY (SPEED, TRIANGLES)", values: STAGES, live: false },
-    Item { var: "VICTORY_CARD_STEPS", label: "CARD STEPS", values: STAGES, live: false },
-    Item { var: "VICTORY_INDIRECT_BATCH", label: "INDIRECT BATCH", values: STAGES, live: false },
-    Item { var: "VICTORY_CARD_BUFFERS_MIN_KB", label: "CARD COMPARES FROM (KB)", values: &[("64", "64"), ("1024", "1024")], live: false },
-    Item { var: "VICTORY_PORT_CONSTANTS", label: "CONSTANTS HEAP IN PLACE", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_WATER_LIGHT", label: "LUZ DA AGUA", values: &[("", "LIGADO"), ("0", "DESLIGADO")], live: false },
+    Item { var: "VICTORY_LEAVE_OUT", label: "CALOR NO AR E DECALQUES", values: &[("02384a60fda6f2d0,731a39171b568298", "DESLIGADOS"), ("", "LIGADOS (LENTO, BORRA)")], live: false },
+    Item { var: "VICTORY_EARLY_DEPTH", label: "TESTE DE PROFUNDIDADE CEDO", values: ON_UNSET, live: false },
+    Item { var: "VICTORY_WC_NO_BACK", label: "PULAR COPIAS GRANDES DE VOLTA", values: ON_UNSET, live: false },
+    Item { var: "VICTORY_SOFT_VIEWS", label: "VISTAS LEVES (SEM TRAVADAS)", values: &[("copies", "LIGADO"), ("", "DESLIGADO")], live: false },
+    Item { var: "VICTORY_TEXTURE_NO_WAIT", label: "TEXTURAS SEM ESPERA", values: ON_UNSET, live: false },
+    Item { var: "VICTORY_RELAY", label: "RELAY (VELOCIDADE, TRIANGULOS)", values: STAGES, live: false },
+    Item { var: "VICTORY_CARD_STEPS", label: "PASSOS NA PLACA", values: STAGES, live: false },
+    Item { var: "VICTORY_INDIRECT_BATCH", label: "LOTE INDIRETO", values: STAGES, live: false },
+    Item { var: "VICTORY_CARD_BUFFERS_MIN_KB", label: "PLACA COMPARA A PARTIR (KB)", values: &[("64", "64"), ("1024", "1024")], live: false },
+    Item { var: "VICTORY_PORT_CONSTANTS", label: "CONSTANTES NO LUGAR", values: UNSET_ON, live: false },
     // THIN records the title's list calls on our threads. On an RTX 5080 with a 6-core CPU heads did not
     // draw with it and frames were slower (14 a second with it, 21 to 28 without): switches for it and for
     // what goes with it. Frame generation needs the line of submissions: without THIN, ASYNC SUBMIT gives it.
-    Item { var: "VICTORY_THIN", label: "THIN LISTS (HEADS MAY BE MISSING)", values: ON_UNSET, live: false },
-    Item { var: "VICTORY_JOIN_PARTS", label: "JOIN PARTS", values: &[("8", "8"), ("", "1 (OFF)")], live: false },
-    Item { var: "VICTORY_ASYNC_SUBMIT", label: "ASYNC SUBMIT (FRAME GEN WITHOUT THIN)", values: UNSET_ON, live: false },
+    Item { var: "VICTORY_THIN", label: "LISTAS THIN (CABECAS PODEM SUMIR)", values: ON_UNSET, live: false },
+    Item { var: "VICTORY_JOIN_PARTS", label: "JUNTAR PARTES", values: &[("8", "8"), ("", "1 (DESLIGADO)")], live: false },
+    Item { var: "VICTORY_ASYNC_SUBMIT", label: "ENVIO ASSINCRONO (FG SEM THIN)", values: UNSET_ON, live: false },
 ];
 /// The lines after the settings.
 const ACTIONS: [&str; 8] = [
-    "SAVE AND RESTART NOW",
-    "SAVE FOR NEXT START",
-    "PRELOAD SHADERS (RESTARTS THE GAME)",
-    "RESET ALL TO PLAY DEFAULTS",
-    "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)",
-    "IMPORT SAVE (PICK FROM SAVES)",
-    "KEY BINDINGS (MOUSE AND KEYBOARD)",
-    "CLOSE",
+    "SALVAR E REINICIAR AGORA",
+    "SALVAR PARA O PROXIMO INICIO",
+    "PREPARAR SHADERS (REINICIA O JOGO)",
+    "VOLTAR TUDO AO PADRAO",
+    "EXPORTAR SAVE (PARA SAVES NA PASTA DO JOGO)",
+    "IMPORTAR SAVE (ESCOLHER EM SAVES)",
+    "TECLAS (MOUSE E TECLADO)",
+    "FECHAR",
 ];
 /// The action that opens the list of key bindings ([`binds`]).
 const BINDS: usize = 6;
-const BINDS_TITLE: &str = "KEY BINDINGS                      ESC GOES BACK";
-const BINDS_HELP: &str = "UP/DOWN PICK  ENTER, THEN A KEY OR MOUSE BUTTON";
-const BINDS_BACK: &str = "BACK TO THE SETTINGS";
-const BINDS_OFF: &str = "TURN ON MOUSE AND KEYBOARD AND RESTART FIRST";
+const BINDS_TITLE: &str = "TECLAS                                ESC VOLTA";
+const BINDS_HELP: &str = "CIMA/BAIXO ESCOLHE  ENTER, DEPOIS TECLA OU BOTAO";
+const BINDS_BACK: &str = "VOLTAR AS CONFIGURACOES";
+const BINDS_OFF: &str = "LIGUE MOUSE E TECLADO E REINICIE ANTES";
 const ABOUT_BINDS: [&str; 3] = [
-    "THE KEY OR MOUSE BUTTON PRESSED REPLACES THE LINE KEYS.",
-    "ESC CANCELS. LEFT/RIGHT CHANGES THE SENSITIVITY.",
-    "SAVED TO BINDINGS.INI AND USED AT ONCE.",
+    "A TECLA OU BOTAO APERTADO SUBSTITUI OS DA LINHA.",
+    "ESC CANCELA. ESQ/DIR MUDA A SENSIBILIDADE.",
+    "SALVO EM BINDINGS.INI E USADO NA HORA.",
 ];
 
 fn get(var: &str) -> String {
@@ -259,11 +259,11 @@ fn mark_written(mark: &std::path::Path) -> bool {
 /// The start's notice lines for the warm-up start ([`warmup_seconds`]).
 pub(crate) fn warmup_notice(seconds: u64) -> Vec<String> {
     vec![
-        "FIRST START OF THIS VERSION: A ONE-TIME WARM-UP".to_owned(),
-        format!("THE GAME RESTARTS BY ITSELF {seconds} SECONDS AFTER IT"),
-        "LOADS INTO THE GAME (PRESS A AT THE TITLE SCREEN)".to_owned(),
-        "THIS HAPPENS ONCE PER NEW VERSION, AND IS NEEDED:".to_owned(),
-        "WITHOUT IT THE FIRST RUN STAYS AT ABOUT 14 FPS".to_owned(),
+        "PRIMEIRO INICIO DESTA VERSAO: AQUECIMENTO UNICO".to_owned(),
+        format!("O JOGO REINICIA SOZINHO {seconds} SEGUNDOS DEPOIS QUE"),
+        "ENTRA NO JOGO (APERTE A NA TELA DE TITULO)".to_owned(),
+        "ACONTECE UMA VEZ POR VERSAO NOVA, E E NECESSARIO:".to_owned(),
+        "SEM ISSO A PRIMEIRA PARTIDA FICA EM CERCA DE 14 FPS".to_owned(),
         String::new(),
     ]
 }
@@ -347,11 +347,11 @@ fn index_of(item: &Item, value: &str) -> Option<usize> {
 
 /// What the menu shows for `value`: its label, an unknown value as itself,
 /// and a value the launcher did not set (a start without play.ps1) as
-/// "NOT SET" rather than a blank.
+/// "SEM VALOR" rather than a blank.
 fn shown_value(item: &Item, value: &str) -> String {
     match index_of(item, value) {
         Some(i) => item.values[i].1.to_owned(),
-        None if value.is_empty() => "NOT SET".to_owned(),
+        None if value.is_empty() => "SEM VALOR".to_owned(),
         None => value.to_ascii_uppercase(),
     }
 }
@@ -552,8 +552,8 @@ impl Menu {
         let at = rows.iter().position(|r| *r == self.at).unwrap_or(0);
         let first = at.saturating_sub(ROWS / 2).min(total.saturating_sub(ROWS));
         let mut out = vec![
-            "SETTINGS                       F1 OR ESC CLOSES".to_owned(),
-            "UP/DOWN PICK  LEFT/RIGHT CHANGE  ENTER DOES IT".to_owned(),
+            "CONFIGURACOES                   F1 OU ESC FECHA".to_owned(),
+            "CIMA/BAIXO ESCOLHE  ESQ/DIR MUDA  ENTER CONFIRMA".to_owned(),
             String::new(),
         ];
         for &row in &rows[first..(first + ROWS).min(total)] {
@@ -610,7 +610,7 @@ impl Menu {
             let line = match binds::ROWS.get(row) {
                 Some((name, label)) => {
                     let value = b.value(name);
-                    format!("{cursor} {label:<27} {}", if value.is_empty() { "NONE" } else { &value })
+                    format!("{cursor} {label:<27} {}", if value.is_empty() { "NENHUM" } else { &value })
                 }
                 None => format!("{cursor} {BINDS_BACK}"),
             };
@@ -632,7 +632,7 @@ impl Menu {
         let Some(vk) = b.heard() else { return };
         let (name, label) = binds::ROWS[b.at];
         let key = binds::name(vk);
-        self.note = if b.set(name, &key) { format!("{label}: {}", key.to_ascii_uppercase()) } else { "COULD NOT SAVE BINDINGS.INI".to_owned() };
+        self.note = if b.set(name, &key) { format!("{label}: {}", key.to_ascii_uppercase()) } else { "NAO FOI POSSIVEL SALVAR BINDINGS.INI".to_owned() };
         self.note = self.note.chars().take(COLUMNS as usize).collect();
         self.changed = true;
     }
@@ -673,7 +673,7 @@ impl Menu {
         }
         self.note.clear();
         if item.var == FRAMEGEN && !live(item) && !matches!(self.values[i].as_str(), "" | "0") {
-            "RESTART REQUIRED TO ENABLE FRAME GENERATION".clone_into(&mut self.note);
+            "REINICIE PARA LIGAR A GERACAO DE QUADROS".clone_into(&mut self.note);
         }
         self.match_series_s(item.var);
     }
@@ -724,7 +724,7 @@ impl Menu {
     /// Writes the changed values over those in the settings file.
     fn save(&mut self) -> bool {
         let Some(path) = settings_file() else {
-            self.note = "NO FOLDER FOR THE SETTINGS FILE".to_owned();
+            self.note = "SEM PASTA PARA O ARQUIVO DE CONFIGURACOES".to_owned();
             return false;
         };
         if let Some(dir) = path.parent() {
@@ -752,18 +752,18 @@ impl Menu {
                 tracing::info!(path = %path.display(), "settings menu: saved");
                 self.started = self.values.clone();
                 self.note = if std::env::var_os("VICTORY_MENU_FILE").is_some() {
-                    "SAVED. APPLIES AT THE NEXT START"
+                    "SALVO. VALE NO PROXIMO INICIO"
                 } else {
                     // Started some other way (a script, another launcher): the file `victory play`
                     // reads at every start, which this start did not.
-                    "SAVED. APPLIES WHEN VICTORY.EXE STARTS THE GAME"
+                    "SALVO. VALE QUANDO O VICTORY.EXE INICIAR O JOGO"
                 }
                 .to_owned();
                 true
             }
             Err(e) => {
                 tracing::warn!(error = %e, "settings menu: not saved");
-                self.note = "COULD NOT SAVE THE SETTINGS FILE".to_owned();
+                self.note = "NAO FOI POSSIVEL SALVAR AS CONFIGURACOES".to_owned();
                 false
             }
         }
@@ -773,7 +773,7 @@ impl Menu {
     /// `preload`: the launcher makes every shader first (`VICTORY_PRELOAD=1`, for that start alone).
     fn restart(&mut self, preload: bool) {
         let Some(play) = std::env::var_os("VICTORY_MENU_PLAY") else {
-            self.note = "SAVED. START THE LAUNCHER AGAIN YOURSELF".to_owned();
+            self.note = "SALVO. ABRA O LAUNCHER DE NOVO VOCE MESMO".to_owned();
             return;
         };
         let play = play.to_string_lossy().replace('\'', "''");
@@ -800,7 +800,7 @@ impl Menu {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "settings menu: restart failed");
-                self.note = "SAVED, BUT THE RESTART FAILED".to_owned();
+                self.note = "SALVO, MAS NAO FOI POSSIVEL REINICIAR".to_owned();
             }
         }
     }
@@ -839,7 +839,7 @@ impl Menu {
             // host could not write would have the game come back here for
             // ever, so this start goes on at its slow pace instead.
             tracing::warn!(mark = %mark.display(), "first start: the warmed mark could not be written; the game goes on, no restart");
-            self.note = "WARMED UP, BUT THE MARK WOULD NOT WRITE: THIS RUN GOES ON".to_owned();
+            self.note = "AQUECIDO, MAS A MARCA NAO FOI GRAVADA: A PARTIDA SEGUE".to_owned();
         }
     }
 
@@ -853,7 +853,7 @@ impl Menu {
     /// Writes the game's save into a new zip in `Saves`.
     fn export_save(&mut self) {
         let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share()) else {
-            self.note = "SAVE FOLDERS NOT KNOWN IN THIS START".to_owned();
+            self.note = "PASTAS DE SAVE DESCONHECIDAS NESTE INICIO".to_owned();
             return;
         };
         let name = format!("save {}", crate::save_share::stamp());
@@ -866,9 +866,9 @@ impl Menu {
             Err(e) => {
                 tracing::warn!(error = %e, share = %share.display(), "settings menu: save not exported");
                 self.note = if e.kind() == std::io::ErrorKind::NotFound {
-                    "NOTHING TO EXPORT: THE GAME HAS NOT SAVED YET"
+                    "NADA A EXPORTAR: O JOGO AINDA NAO SALVOU"
                 } else {
-                    "EXPORT FAILED: THE GAME FOLDER CANNOT BE WRITTEN"
+                    "FALHA AO EXPORTAR: A PASTA DO JOGO NAO ACEITA GRAVAR"
                 }
                 .to_owned();
             }
@@ -878,19 +878,19 @@ impl Menu {
     /// Stages the save picked to be put in place at the next start, and starts the game again.
     fn import_save(&mut self) {
         let (Some(data), Some(share)) = (crate::save_share::data(), crate::save_share::share()) else {
-            self.note = "SAVE FOLDERS NOT KNOWN IN THIS START".to_owned();
+            self.note = "PASTAS DE SAVE DESCONHECIDAS NESTE INICIO".to_owned();
             return;
         };
         let Some(name) = self.imports.get(self.import_at).cloned() else {
-            self.note = "NO SAVE TO IMPORT: PUT ONE IN SAVES FIRST".to_owned();
+            self.note = "NENHUM SAVE PARA IMPORTAR: PONHA UM EM SAVES ANTES".to_owned();
             return;
         };
         if let Err(e) = crate::save_share::stage(&data, &share, &name) {
             tracing::warn!(error = %e, name, "settings menu: save import not staged");
             self.note = if e.kind() == std::io::ErrorKind::NotFound {
-                "IMPORT FAILED: NO SAVE IN THAT ZIP"
+                "FALHA AO IMPORTAR: NAO HA SAVE NESSE ZIP"
             } else {
-                "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE"
+                "FALHA AO IMPORTAR: ZIP DANIFICADO OU NAO E SAVE"
             }
             .to_owned();
             return;
@@ -899,7 +899,7 @@ impl Menu {
         if std::env::var_os("VICTORY_MENU_PLAY").is_some() {
             self.restart(false);
         } else {
-            self.note = "IMPORTED: CLOSE THE GAME AND START IT AGAIN".to_owned();
+            self.note = "IMPORTADO: FECHE O JOGO E ABRA DE NOVO".to_owned();
         }
     }
 
@@ -908,7 +908,7 @@ impl Menu {
         if let Some(path) = settings_file() {
             let _ = std::fs::remove_file(path);
         }
-        self.note = "RESET. PLAY DEFAULTS AT THE NEXT START".to_owned();
+        self.note = "PADRAO RESTAURADO. VALE NO PROXIMO INICIO".to_owned();
     }
 
     /// Changes a setting and saves it at once: many players changed settings and closed the
@@ -916,7 +916,7 @@ impl Menu {
     fn change_and_save(&mut self, i: usize, step: isize) {
         self.change(i, step);
         if self.save() && live(&ITEMS[i]) {
-            self.note = "SAVED. ON NOW".to_owned();
+            self.note = "SALVO. JA ESTA VALENDO".to_owned();
         }
     }
 
@@ -989,7 +989,7 @@ impl Menu {
                         VK_LEFT | VK_RIGHT if sensitivity => {
                             self.note = match b.sensitivity(if vk == VK_LEFT { -1 } else { 1 }) {
                                 Some(v) => format!("MOUSE SENSITIVITY: {v}"),
-                                None => "COULD NOT SAVE BINDINGS.INI".to_owned(),
+                                None => "NAO FOI POSSIVEL SALVAR BINDINGS.INI".to_owned(),
                             };
                         }
                         VK_RETURN if !sensitivity => {
@@ -1126,27 +1126,27 @@ mod binds {
     pub(super) const SENSITIVITY: &str = "Sensitivity";
     /// The name in the file, and on the line.
     pub(super) const ROWS: [(&str, &str); 21] = [
-        ("MoveUp", "MOVE FORWARD"),
-        ("MoveDown", "MOVE BACK"),
-        ("MoveLeft", "MOVE LEFT"),
-        ("MoveRight", "MOVE RIGHT"),
-        ("RT", "RT (SHOOT, ACCELERATE)"),
-        ("LT", "LT (AIM, BRAKE)"),
-        ("A", "A (CONFIRM)"),
-        ("B", "B (BACK)"),
+        ("MoveUp", "ANDAR PARA FRENTE"),
+        ("MoveDown", "ANDAR PARA TRAS"),
+        ("MoveLeft", "ANDAR PARA A ESQUERDA"),
+        ("MoveRight", "ANDAR PARA A DIREITA"),
+        ("RT", "RT (ATIRAR, ACELERAR)"),
+        ("LT", "LT (MIRAR, FREAR)"),
+        ("A", "A (CONFIRMAR)"),
+        ("B", "B (VOLTAR)"),
         ("X", "X"),
-        ("Y", "Y (CAR IN OR OUT)"),
+        ("Y", "Y (ENTRAR/SAIR DO CARRO)"),
         ("LB", "LB"),
         ("RB", "RB"),
-        ("LS", "LEFT STICK CLICK"),
-        ("RS", "RIGHT STICK CLICK"),
+        ("LS", "CLIQUE DO ANALOGICO ESQUERDO"),
+        ("RS", "CLIQUE DO ANALOGICO DIREITO"),
         ("Menu", "MENU"),
         ("View", "VIEW"),
-        ("DpadUp", "D-PAD UP"),
-        ("DpadDown", "D-PAD DOWN"),
-        ("DpadLeft", "D-PAD LEFT"),
-        ("DpadRight", "D-PAD RIGHT"),
-        (SENSITIVITY, "MOUSE SENSITIVITY"),
+        ("DpadUp", "D-PAD CIMA"),
+        ("DpadDown", "D-PAD BAIXO"),
+        ("DpadLeft", "D-PAD ESQUERDA"),
+        ("DpadRight", "D-PAD DIREITA"),
+        (SENSITIVITY, "SENSIBILIDADE DO MOUSE"),
     ];
 
     pub(super) struct Binds {
@@ -1306,9 +1306,9 @@ mod tests {
         menu.change_and_save(dlss, 1);
         let text = std::fs::read_to_string(home.join("victory-settings.txt")).expect("saved without a save line");
         assert!(text.contains("VICTORY_MENU_DLSS=quality"), "{text}");
-        assert_eq!(menu.note, "SAVED. APPLIES WHEN VICTORY.EXE STARTS THE GAME");
+        assert_eq!(menu.note, "SALVO. VALE QUANDO O VICTORY.EXE INICIAR O JOGO");
         // Every note fits the box and has its letters.
-        for note in [menu.note.as_str(), "SAVED. ON NOW", "SAVED. APPLIES AT THE NEXT START", "NO FOLDER FOR THE SETTINGS FILE"] {
+        for note in [menu.note.as_str(), "SALVO. JA ESTA VALENDO", "SALVO. VALE NO PROXIMO INICIO", "SEM PASTA PARA O ARQUIVO DE CONFIGURACOES"] {
             assert!(note.len() <= COLUMNS as usize, "{note}");
             assert!(note.bytes().all(|c| glyph(c) != glyph(b'#')), "{note}");
         }
@@ -1360,11 +1360,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(ACTIONS[PRELOAD], "PRELOAD SHADERS (RESTARTS THE GAME)");
+        assert_eq!(ACTIONS[PRELOAD], "PREPARAR SHADERS (REINICIA O JOGO)");
         assert!(CONFIRM_PRELOAD.len() <= COLUMNS as usize);
-        assert_eq!(ACTIONS[EXPORT], "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)");
-        assert_eq!(ACTIONS[IMPORT], "IMPORT SAVE (PICK FROM SAVES)");
-        let pick = [PICK_TITLE, PICK_HELP, PICK_NONE, PICK_BACK, CONFIRM_IMPORT, "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE"];
+        assert_eq!(ACTIONS[EXPORT], "EXPORTAR SAVE (PARA SAVES NA PASTA DO JOGO)");
+        assert_eq!(ACTIONS[IMPORT], "IMPORTAR SAVE (ESCOLHER EM SAVES)");
+        let pick = [PICK_TITLE, PICK_HELP, PICK_NONE, PICK_BACK, CONFIRM_IMPORT, "FALHA AO IMPORTAR: ZIP DANIFICADO OU NAO E SAVE"];
         for line in ABOUT_EXPORT.iter().chain(&ABOUT_IMPORT).chain(&ABOUT_PICK).chain(&pick) {
             assert!(line.len() <= COLUMNS as usize, "{line}");
             assert!(line.bytes().all(|c| glyph(c) != glyph(b'#')), "{line}");
@@ -1393,7 +1393,7 @@ mod tests {
         menu.values[fg] = "0".to_owned();
         menu.change(fg, 1);
         assert_eq!(menu.values[fg], "2");
-        assert_eq!(menu.note, "RESTART REQUIRED TO ENABLE FRAME GENERATION");
+        assert_eq!(menu.note, "REINICIE PARA LIGAR A GERACAO DE QUADROS");
         let lines = menu.lines();
         assert_eq!(&lines[lines.len() - 5..lines.len() - 2], ABOUT_FRAMEGEN_RESTART);
         menu.change(fg, -1);
@@ -1410,13 +1410,13 @@ mod tests {
         let (console, x, s, dlss) = (at(CONSOLE), at(X_RES), at(S_RES), at(DLSS));
         let shown = |menu: &Menu, label: &str| menu.lines().iter().any(|l| l.contains(label));
         "series-x".clone_into(&mut menu.values[console]);
-        assert!(shown(&menu, "SERIES X PICTURE") && !shown(&menu, "SERIES S PICTURE"));
+        assert!(shown(&menu, "IMAGEM DO SERIES X") && !shown(&menu, "IMAGEM DO SERIES S"));
         // down from the console: the Series X line, never the hidden one
         menu.at = console;
         assert_eq!(menu.step(1), x);
         assert!(!menu.rows().contains(&s));
         "series-s".clone_into(&mut menu.values[console]);
-        assert!(shown(&menu, "SERIES S PICTURE") && !shown(&menu, "SERIES X PICTURE"));
+        assert!(shown(&menu, "IMAGEM DO SERIES S") && !shown(&menu, "IMAGEM DO SERIES X"));
         assert_eq!(menu.step(1), s);
         assert_eq!(menu.step(-1), console - 1);
         // the size and DLSS's mode follow each other on Series S
@@ -1457,7 +1457,7 @@ mod tests {
         assert_eq!((binds::name(b'W'), binds::name(1), binds::name(0xA2)), ("W".to_owned(), "Mouse1".to_owned(), "0xA2".to_owned()));
         let mut menu = Menu { values: ITEMS.iter().map(|_| String::new()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: Some(b) };
         menu.started = menu.values.clone();
-        let mut fixed = [BINDS_TITLE, BINDS_HELP, BINDS_BACK, BINDS_OFF, "COULD NOT SAVE BINDINGS.INI", "MOUSE SENSITIVITY: 0.150"].map(str::to_owned).to_vec();
+        let mut fixed = [BINDS_TITLE, BINDS_HELP, BINDS_BACK, BINDS_OFF, "NAO FOI POSSIVEL SALVAR BINDINGS.INI", "SENSIBILIDADE DO MOUSE: 0.150"].map(str::to_owned).to_vec();
         fixed.extend(binds::ROWS.iter().map(|(_, l)| format!("PRESS A KEY OR MOUSE BUTTON: {l}")));
         for at in 0..=binds::ROWS.len() {
             menu.binds.as_mut().expect("shown").at = at;

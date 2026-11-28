@@ -469,42 +469,42 @@ fn notice_of(f: &Facts, dlss_live: bool, fsr_live: bool) -> Vec<String> {
     let no_dlss_fg = f.dlss_fg_asked && !f.dlss_fg_supported;
     if no_dlss_fg {
         lines.push(if f.files_missing {
-            "DLSS FRAME GEN: NVIDIA DLSS FILES NOT FOUND"
+            "DLSS FRAME GEN: ARQUIVOS DO DLSS NAO ENCONTRADOS"
         } else if dlss_framegen_card(&f.adapter) {
-            "DLSS FRAME GEN: UNAVAILABLE (CHECK HAGS AND LOG)"
+            "DLSS FRAME GEN: INDISPONIVEL (VEJA O HAGS E A LOG)"
         } else {
-            "DLSS FRAME GEN: NOT ON THIS CARD (RTX 40 AND UP)"
+            "DLSS FRAME GEN: NAO RODA NESTA PLACA (RTX 40 OU +)"
         }.into());
     }
     if dlss_live && !f.adapter.is_empty() && !dlss_framegen_card(&f.adapter) {
         // An RTX 20 or 30 with DLSS Frame Generation: a mod beside victory.exe (MFG Unlocker,
         // as winmm.dll) answers for the card; how many frames it gives, Streamline says.
-        lines.push("FRAME GEN: DLSS, UNLOCKED BY A MOD (F1 MENU: 2X-6X)".into());
-        lines.push("NVIDIA DOES NOT SUPPORT IT: IF IT FAILS, REMOVE IT".into());
+        lines.push("FRAME GEN: DLSS, LIBERADA POR MOD (MENU F1: 2X-6X)".into());
+        lines.push("A NVIDIA NAO DA SUPORTE: SE FALHAR, REMOVA O MOD".into());
     } else if dlss_live {
-        lines.push("FRAME GEN: DLSS, SUPPORTED HERE (F1 MENU: 2X-6X)".into());
-        lines.push("MORE THAN 2X NEEDS AN RTX 50 CARD".into());
+        lines.push("FRAME GEN: DLSS, SUPORTADA AQUI (MENU F1: 2X-6X)".into());
+        lines.push("MAIS DE 2X PRECISA DE UMA RTX 50".into());
     } else if fsr_live {
         lines.push(if no_dlss_fg {
-            "USING AMD FSR 3 FRAME GEN INSTEAD: 2X AT MOST".into()
+            "USANDO A FRAME GEN DO AMD FSR 3: NO MAXIMO 2X".into()
         } else {
-            "FRAME GEN: AMD FSR 3 (CHOSEN IN F1), 2X AT MOST".into()
+            "FRAME GEN: AMD FSR 3 (ESCOLHIDA NO F1), NO MAXIMO 2X".into()
         });
-        lines.push("FSR 3 FRAME GEN NEEDS DLSS UPSCALING (ON)".into());
+        lines.push("A FRAME GEN DO FSR 3 PRECISA DO DLSS (LIGADO)".into());
     } else if f.fsr_needs_dlss {
-        lines.push("FRAME GEN OFF: FSR 3 NEEDS DLSS UPSCALING ON".into());
+        lines.push("FRAME GEN DESLIGADA: O FSR 3 PRECISA DO DLSS LIGADO".into());
         lines.push(match f.no_dlss {
-            Some(NoDlss::FilesMissing) => "NVIDIA DLSS FILES NOT FOUND (VICTORY_STREAMLINE_DIR)",
-            Some(NoDlss::Card) => "THIS CARD HAS NO DLSS UPSCALING",
-            _ => "DLSS UPSCALING IS OFF: TURN IT ON IN F1 > DLSS",
+            Some(NoDlss::FilesMissing) => "DLSS NAO ENCONTRADO (VICTORY_STREAMLINE_DIR)",
+            Some(NoDlss::Card) => "ESTA PLACA NAO TEM DLSS",
+            _ => "DLSS DESLIGADO: LIGUE EM F1 > DLSS",
         }.into());
     } else if f.fsr_asked && !f.fsr_loaded {
-        lines.push("FRAME GEN OFF: AMD FSR 3 FILES NOT FOUND".into());
-        lines.push("(AMD FIDELITYFX DLLS, VICTORY_FIDELITYFX_DIR)".into());
+        lines.push("FRAME GEN DESLIGADA: AMD FSR 3 NAO ENCONTRADO".into());
+        lines.push("(DLLS DO AMD FIDELITYFX, VICTORY_FIDELITYFX_DIR)".into());
     } else if no_dlss_fg {
-        lines.push("F1 > FRAME GEN TYPE > FSR 3 GIVES 2X ON THIS CARD".into());
+        lines.push("F1 > TIPO DE GERACAO > FSR 3 DA 2X NESTA PLACA".into());
     } else if f.dlss_fg_supported {
-        lines.push("FRAME GEN: DLSS DID NOT START (SEE THE LOG)".into());
+        lines.push("FRAME GEN: O DLSS NAO INICIOU (VEJA A LOG)".into());
     } else {
         return Vec::new();
     }
@@ -1080,6 +1080,12 @@ pub(crate) fn present_hooked(swap_chain: IDXGISwapChain3) -> IDXGISwapChain3 {
 }
 
 fn frame_token(sl: &Sl, index: u32) -> Option<*mut abi::FrameToken> {
+    // `slGetNewFrameToken` "is NOT thread safe" (Streamline's programming
+    // guide, 2.10), and it is asked on the threads that record upscalings,
+    // on the one that prepares submissions and, with `VICTORY_PRESENT_THREAD`,
+    // on the presenting one.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut token = std::ptr::null_mut();
     // SAFETY: an out pointer and an index.
     let code = unsafe { (sl.get_new_frame_token)(&mut token, &index) };
@@ -1688,6 +1694,35 @@ pub(crate) struct Presenting {
 /// frame generation runs on it (it does when an upscaling was submitted
 /// since the last present).
 pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presenting> {
+    present_begins_prepared(present_prepare(frame, planes, None)?)
+}
+
+/// What [`present_prepare`] did for a frame, for [`present_begins_prepared`]
+/// (which may run on another thread: `VICTORY_PRESENT_THREAD`).
+pub(crate) struct Prepared {
+    token: *mut abi::FrameToken,
+    frame: u32,
+    on: bool,
+    size: [u32; 2],
+    began: std::time::Instant,
+}
+
+// SAFETY: the token is Streamline's handle of a frame, which its guide has
+// kept and used by other threads ("Store a copy of the handle and use that in
+// any async tasks", 2.10).
+unsafe impl Send for Prepared {}
+
+/// The first part of [`present_begins`], on the thread that prepares
+/// submissions: the frame's token, its markers up to the end of its
+/// submission, constants and tags. With `list` (a command list that runs
+/// after every submission of the frame and before its present) the tags are
+/// `eOnlyValidNow`: Streamline copies them on that list, in the states they
+/// are in there, and frame generation reads the copies at the present
+/// (Streamline's DLSS-G guide, 5.2: "SL will make a copy which is later on
+/// used by DLSS-G during the Present call"). The present may then come after
+/// the title's next frame has written its targets again. Without `list` they
+/// are `eValidUntilPresent`, as before.
+pub(crate) fn present_prepare(frame: u64, planes: Planes<'_>, list: Option<*mut std::ffi::c_void>) -> Option<Prepared> {
     if !FG_READY.load(Acquire) || !SWAP_CHAIN_PROXIED.load(Acquire) {
         return None;
     }
@@ -1702,7 +1737,7 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
     // this texture taken in front of the title's interface composite.
     let hudless = if planes.overlay.is_none() && hudless_wanted() { hudless_for(planes.base.0) } else { None };
     let (sl, functions) = (SL.get()?, FUNCTIONS.get()?);
-    let (set_options, marker) = (functions.dlssg_set_options?, functions.pcl_set_marker?);
+    let (_, marker) = (functions.dlssg_set_options?, functions.pcl_set_marker?);
     let began = std::time::Instant::now();
     let frame = frame as u32;
     let token = frame_token(sl, frame)?;
@@ -1760,13 +1795,15 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         } else if hudless_wanted() {
             HUD_COUNTS[HUD_MISSING].fetch_add(1, Relaxed);
         }
+        let lifecycle = if list.is_some() { abi::ONLY_VALID_NOW } else { abi::VALID_UNTIL_PRESENT };
         let tags: Vec<abi::ResourceTag> = resources
             .iter_mut()
-            .map(|(r, kind, size)| abi::ResourceTag::new(r, *kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(*size)))
+            .map(|(r, kind, size)| abi::ResourceTag::new(r, *kind, lifecycle, abi::Extent::sized(*size)))
             .collect();
         // SAFETY: tags of live textures in the states they are in at the
-        // present (the line of submissions sends the present after them).
-        let code = unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
+        // present (the line of submissions sends the present after them), or
+        // with `list` on that list (it runs after the frame's submissions).
+        let code = unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, list.unwrap_or(std::ptr::null_mut())) };
         if code != 0 {
             once!(warn, "frame generation: slSetTagForFrame: {} ({code})", abi::result_name(code));
         }
@@ -1799,6 +1836,25 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         }
         false
     };
+    drop(calls);
+    Some(Prepared { token, frame, on, size: planes.size, began })
+}
+
+/// The second part of [`present_begins`], on the presenting thread
+/// (`slDLSSGSetOptions` belongs there: DLSS-G guide, 6): frame generation's
+/// options and the present's first marker.
+pub(crate) fn present_begins_prepared(prepared: Prepared) -> Option<Presenting> {
+    let Prepared { token, frame, on, size, began } = prepared;
+    let functions = FUNCTIONS.get()?;
+    let (set_options, marker) = (functions.dlssg_set_options?, functions.pcl_set_marker?);
+    let mark = |m: u32| {
+        let began = std::time::Instant::now();
+        // SAFETY: a marker for a token of ours.
+        unsafe { marker(m, token) };
+        spent(T_MARKERS, began);
+    };
+    let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
+    let mut calls = calls();
     // What is asked right now (the F1 menu changes it while the title runs): off, or the frames
     // shown for each one rendered. The swap chain stays Streamline's proxy either way.
     // `VICTORY_FRAMEGEN_CYCLE=<presents>` (a check with nobody at the keys): the amount is asked
@@ -1837,8 +1893,8 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         FG_TIMES.store(generated + 1, Relaxed);
         options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
         options.num_back_buffers = 2;
-        options.color_width = planes.size[0];
-        options.color_height = planes.size[1];
+        options.color_width = size[0];
+        options.color_height = size[1];
         options.on_error_callback = Some(present_error);
         // SAFETY: filled options for viewport 0, on the presenting thread.
         let code = unsafe { set_options(&viewport, &options) };

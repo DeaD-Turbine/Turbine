@@ -859,6 +859,104 @@ fn vram_budget_cap() -> Option<u64> {
     })
 }
 
+/// Whether our swap chain's Present runs on a thread of its own
+/// (`VICTORY_PRESENT_THREAD=1`; off unless set). With Reflex's low latency
+/// mode the driver holds the present until the card has caught up: 18-22 ms a
+/// frame of the thread that prepares submissions, which then capped the
+/// frame at 14 fps (2026-11-28, RTX 4060 Ti). On a thread of its own that
+/// wait no longer holds back the next frame's preparing. What frame
+/// generation reads at the present is copied by Streamline at the end of the
+/// frame's present list ([`crate::streamline::present_prepare`]); the next
+/// present's list is recorded only after this present has returned
+/// ([`wait_present`]), so its back buffer is the next one.
+fn present_thread() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("VICTORY_PRESENT_THREAD").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(on, "our swap chain's Present on a thread of its own (VICTORY_PRESENT_THREAD)");
+        on
+    })
+}
+
+/// A present handed to the presenting thread.
+struct PresentJob {
+    prepared: Option<crate::streamline::Prepared>,
+    swap_chain: IDXGISwapChain3,
+    tearing: bool,
+    frame: u64,
+}
+
+// SAFETY: DXGI swap chains are free-threaded, and only the presenting thread
+// uses this one until it has presented (the next present waits for it).
+unsafe impl Send for PresentJob {}
+
+/// A present was handed over and has not returned yet.
+static PRESENTING: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
+
+/// Presents that may tear were refused once: no more of them.
+static NO_TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Waits until the present handed over last has returned.
+fn wait_present() {
+    let (busy, done) = &PRESENTING;
+    let mut busy = busy.lock().unwrap_or_else(|e| e.into_inner());
+    while *busy {
+        busy = done.wait(busy).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+/// Hands `job` to the presenting thread (started on first use).
+fn send_present(job: PresentJob) {
+    static LINE: OnceLock<Mutex<std::sync::mpsc::Sender<PresentJob>>> = OnceLock::new();
+    let line = LINE.get_or_init(|| {
+        let (to, from) = std::sync::mpsc::channel::<PresentJob>();
+        let made = std::thread::Builder::new().name("victory-present".into()).spawn(move || {
+            for job in from {
+                present_now(job);
+                let (busy, done) = &PRESENTING;
+                *busy.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                done.notify_all();
+            }
+        });
+        if let Err(e) = made {
+            tracing::error!(error = %e, "the presenting thread could not be started");
+        }
+        Mutex::new(to)
+    });
+    *PRESENTING.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    let sent = line.lock().unwrap_or_else(|e| e.into_inner()).send(job);
+    if let Err(std::sync::mpsc::SendError(job)) = sent {
+        // No presenting thread: here, as without one.
+        present_now(job);
+        *PRESENTING.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    }
+}
+
+/// On the presenting thread: frame generation's options and markers around
+/// the present, and the present.
+fn present_now(job: PresentJob) {
+    let PresentJob { prepared, swap_chain, tearing, frame } = job;
+    let presenting = prepared.and_then(crate::streamline::present_begins_prepared);
+    let called = crate::streamline::present_called(&presenting);
+    let tearing = tearing && !NO_TEARING.load(Ordering::Relaxed);
+    let flags = if tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
+    // SAFETY: our swap chain; its back buffer was written by a list sent before.
+    let shown = unsafe { swap_chain.Present(0, flags) };
+    if shown.is_err() && tearing {
+        tracing::warn!(code = %shown, frame, "a present shown at once was refused; presenting at the next refresh for the rest of the run");
+        NO_TEARING.store(true, Ordering::Relaxed);
+        // SAFETY: as above.
+        let _ = unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) };
+    } else if shown.is_err() {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::warn!(code = %shown, frame, "a present was refused (logged once)");
+        }
+    }
+    crate::streamline::present_returned(called);
+    crate::streamline::present_ends(presenting);
+}
+
 /// The host if it has been made (never makes it).
 pub(crate) fn host_made() -> Option<&'static Host> {
     HOST.get().and_then(|h| h.as_ref())
@@ -10280,6 +10378,11 @@ impl Host {
         overlay: Option<(&ID3D12Resource, u32)>,
         frame: u64,
     ) -> Option<bool> {
+        // The present before this one has returned: its back buffer is no
+        // longer the current one, and nothing else uses the swap chain now.
+        if present_thread() {
+            wait_present();
+        }
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
         let planes = overlay.and_then(|(over, over_state)| {
@@ -10535,6 +10638,24 @@ impl Host {
                 (texture, state_u32),
                 composed && overlay.is_some(),
             );
+            // With its own presenting thread (not FSR 3's swap chain, whose
+            // prepare dispatch above reads the textures at the present): the
+            // frame's tags are taken here, at the end of this list, where the
+            // textures hold this frame ([`crate::streamline::present_prepare`]).
+            let threaded = present_thread() && !crate::streamline::fsr::live_swap_chain();
+            let prepared = if threaded {
+                crate::streamline::present_prepare(
+                    frame,
+                    crate::streamline::Planes {
+                        base: (texture, state_u32),
+                        overlay: overlay.filter(|_| composed),
+                        size: [width, height],
+                    },
+                    Some(list.as_raw()),
+                )
+            } else {
+                None
+            };
             copy.close();
             let flown = match slot {
                 Some(i) => {
@@ -10559,6 +10680,19 @@ impl Host {
             }
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
+            if threaded {
+                if NO_TEARING.load(Ordering::Relaxed) {
+                    p.presents_tearing = false;
+                }
+                send_present(PresentJob { prepared, swap_chain: p.swap_chain.clone(), tearing: p.presents_tearing, frame });
+                p.panel.frame(p.meter.line_due());
+                p.menu.frame();
+                p.meter.frame(p.hwnd);
+                #[cfg(feature = "diagnostics")]
+                return Some(probe.is_some_and(|b| crate::capture::black(&b)));
+                #[cfg(not(feature = "diagnostics"))]
+                return Some(false);
+            }
             let mut showing = crate::timeline::span("the host's Present");
             // Frame generation: the frame's markers, constants and tags.
             let presenting = crate::streamline::present_begins(
@@ -10599,6 +10733,9 @@ impl Host {
     /// sent has run (`victory upscaler-check`: before Streamline is shut
     /// down; nothing presents afterwards).
     pub(crate) fn drop_presenter(&self) {
+        if present_thread() {
+            wait_present();
+        }
         settle_now(WHY_SYNC);
         *self.presenter.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }

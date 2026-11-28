@@ -908,38 +908,38 @@ mod tests {
         let mut rtx40 = facts(true, true, true, false);
         rtx40.adapter = "NVIDIA GeForce RTX 4070".into();
         let rtx40 = lines(rtx40, true, false);
-        assert!(rtx40.contains("FRAME GEN: DLSS, SUPPORTED") && !rtx40.contains("MOD"), "{rtx40}");
+        assert!(rtx40.contains("FRAME GEN: DLSS, SUPORTADA") && !rtx40.contains("MOD"), "{rtx40}");
         // A supported card can still be rejected for an OS or driver requirement (for
         // example, HAGS being disabled); do not misreport that as incompatible hardware.
         let mut rtx40_unavailable = facts(true, false, false, false);
         rtx40_unavailable.adapter = "NVIDIA GeForce RTX 4080".into();
         let rtx40_unavailable = lines(rtx40_unavailable, false, false);
         assert!(
-            rtx40_unavailable.contains("UNAVAILABLE (CHECK HAGS AND LOG)")
-                && !rtx40_unavailable.contains("NOT ON THIS CARD"),
+            rtx40_unavailable.contains("INDISPONIVEL (VEJA O HAGS E A LOG)")
+                && !rtx40_unavailable.contains("NAO RODA NESTA PLACA"),
             "{rtx40_unavailable}"
         );
         // RTX 20/30 with DLSS frame generation running: a mod unlocked it (MFG Unlocker).
         let unlocked = lines(facts(true, true, true, false), true, false);
-        assert!(unlocked.contains("UNLOCKED BY A MOD") && !unlocked.contains("SUPPORTED HERE"), "{unlocked}");
+        assert!(unlocked.contains("LIBERADA POR MOD") && !unlocked.contains("SUPORTADA AQUI"), "{unlocked}");
         // RTX 20/30 on Series X with DLSS: FSR 3 instead, 2X.
         let rtx30 = lines(facts(true, false, true, false), false, true);
-        assert!(rtx30.contains("NOT ON THIS CARD") && rtx30.contains("FSR 3") && rtx30.contains("2X"));
+        assert!(rtx30.contains("NAO RODA NESTA PLACA") && rtx30.contains("FSR 3") && rtx30.contains("2X"));
         // No DLSS at all, either console: FSR 3 stays off, as the title stops without DLSS.
         for series_s in [false, true] {
             let amd = lines(facts(false, false, false, series_s), false, false);
-            assert!(amd.contains("HAS NO DLSS") && amd.contains("NEEDS DLSS"), "{amd}");
+            assert!(amd.contains("NAO TEM DLSS") && amd.contains("PRECISA DO DLSS"), "{amd}");
         }
         // A card with DLSS, only turned off: say so, not "this card".
         let mut off = facts(false, true, false, false);
         off.no_dlss = Some(super::super::NoDlss::TurnedOff);
         let off = lines(off, false, false);
-        assert!(off.contains("DLSS UPSCALING IS OFF") && !off.contains("THIS CARD"), "{off}");
+        assert!(off.contains("DLSS DESLIGADO") && !off.contains("ESTA PLACA NAO TEM"), "{off}");
         let mut missing = facts(false, false, false, false);
         missing.no_dlss = Some(super::super::NoDlss::FilesMissing);
         missing.files_missing = true;
         let missing = lines(missing, false, false);
-        assert!(missing.contains("FILES NOT FOUND") && !missing.contains("THIS CARD"), "{missing}");
+        assert!(missing.contains("NAO ENCONTRAD") && !missing.contains("ESTA PLACA NAO TEM"), "{missing}");
         // Nothing asked: nothing said.
         let mut quiet = facts(true, true, true, false);
         (quiet.dlss_fg_asked, quiet.fsr_asked) = (false, false);
