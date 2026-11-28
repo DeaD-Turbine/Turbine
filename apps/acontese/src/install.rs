@@ -175,6 +175,12 @@ pub struct Preparo {
     pub pipelines: Option<u64>,
     /// Fim da fase 3: (guardadas na biblioteca, de quantas).
     pub biblioteca: Option<(u64, u64)>,
+    /// Fase 1: bytes que o motor já leu (contador de E/S do Windows) e quantos ele vai ler da pasta do jogo (0: ainda
+    /// medindo).
+    pub lidos: u64,
+    pub a_ler: u64,
+    /// Segundos que faltam na fase, pelo ritmo dela (só depois de 3% e de 15 s).
+    pub resta: Option<u64>,
 }
 
 fn numeros(s: &str) -> Vec<u64> {
@@ -218,23 +224,62 @@ impl Preparo {
         }
         true
     }
+
+    /// Quanto da fase atual já foi (0 a 1), quando dá para saber: a fase 1 pelos bytes lidos (no máximo 99% até o motor
+    /// dizer que acabou: ele ainda traduz o que leu), as fases 2 e 3 pelas contagens do motor.
+    pub fn fracao(&self) -> Option<f64> {
+        match self.fase {
+            1 if self.shaders.is_some() => Some(1.0),
+            1 if self.a_ler > 0 => Some((self.lidos as f64 / self.a_ler as f64).min(0.99)),
+            2 | 3 if self.total > 0 => Some((self.feitos as f64 / self.total as f64).min(1.0)),
+            _ => None,
+        }
+    }
 }
 
-/// Arquivos dentro de `dir`, com as subpastas (o cache de shaders é um arquivo por shader, em 256 pastas).
-pub fn contar_arquivos(dir: &Path) -> u64 {
-    let mut n = 0;
+/// Percorre `dir` com as subpastas, sem seguir atalhos (como o `walkdir` do motor), chamando `f` para cada arquivo.
+fn percorrer(dir: &Path, f: &mut dyn FnMut(&std::fs::DirEntry)) {
     let mut pastas = vec![dir.to_path_buf()];
     while let Some(d) = pastas.pop() {
         let Ok(lista) = std::fs::read_dir(&d) else { continue };
         for e in lista.flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => pastas.push(e.path()),
-                Ok(t) if t.is_file() => n += 1,
+                Ok(t) if t.is_file() => f(&e),
                 _ => {}
             }
         }
     }
+}
+
+/// Arquivos dentro de `dir`, com as subpastas (o cache de shaders é um arquivo por shader, em 256 pastas).
+pub fn contar_arquivos(dir: &Path) -> u64 {
+    let mut n = 0;
+    percorrer(dir, &mut |_| n += 1);
     n
+}
+
+/// O que a fase 1 do `victory preload` lê: cada arquivo da pasta do jogo, com as subpastas, de até 2 GiB, inteiro e uma
+/// vez (`translate::precompile`, com o `MAX_FILE` de `shader.rs`).
+pub fn bytes_a_ler(dir: &Path) -> u64 {
+    const MAX_FILE: u64 = 2 << 30;
+    let mut total = 0;
+    percorrer(dir, &mut |e| {
+        let n = e.metadata().map_or(0, |m| m.len());
+        if n <= MAX_FILE {
+            total += n;
+        }
+    });
+    total
+}
+
+/// Bytes que o processo já leu, pelo contador de E/S do Windows (`ReadTransferCount`).
+fn bytes_lidos(child: &std::process::Child) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{GetProcessIoCounters, IO_COUNTERS};
+    let mut io = IO_COUNTERS::default();
+    // SAFETY: o handle do processo vale enquanto `child` vive; a estrutura é nossa.
+    if unsafe { GetProcessIoCounters(child.as_raw_handle(), &mut io) } != 0 { io.ReadTransferCount } else { 0 }
 }
 
 /// 31234 → "31.234".
@@ -383,16 +428,29 @@ pub fn preload(
     });
     let began = Instant::now();
     let pasta = cache_dir.join("shaders");
+    // Quanto a fase 1 vai ler: medido numa thread (a pasta do jogo tem muitos arquivos) enquanto o motor já trabalha.
+    let jogo = PathBuf::from(game_dir);
+    let mut medindo = Some(std::thread::spawn(move || bytes_a_ler(&jogo)));
     let mut prep = Preparo { fase: 1, ..Preparo::default() };
     let mut no_cache = contar_arquivos(&pasta);
     let mut contado = Instant::now();
     let mut avisado: Option<Instant> = None;
+    let (mut fase, mut fase_desde) = (1u8, Instant::now());
     loop {
         let mudou = match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(l) => prep.linha(&l),
             Err(RecvTimeoutError::Timeout) => false,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        if let Some(t) = medindo.take_if(|t| t.is_finished()) {
+            prep.a_ler = t.join().unwrap_or(0);
+        }
+        prep.lidos = bytes_lidos(&child);
+        if prep.fase != fase {
+            (fase, fase_desde) = (prep.fase, Instant::now());
+        }
+        let na_fase = fase_desde.elapsed().as_secs_f64();
+        prep.resta = prep.fracao().filter(|&f| f >= 0.03 && f < 1.0 && na_fase >= 15.0).map(|f| (na_fase * (1.0 - f) / f) as u64);
         if contado.elapsed() >= Duration::from_secs(3) {
             no_cache = contar_arquivos(&pasta);
             contado = Instant::now();
@@ -415,7 +473,35 @@ pub fn preload(
 
 #[cfg(test)]
 mod tests {
-    use super::{Preparo, crc32, milhar, wanted};
+    use super::{Preparo, bytes_a_ler, crc32, milhar, wanted};
+
+    #[test]
+    fn fracao_da_etapa() {
+        let mut p = Preparo { fase: 1, ..Preparo::default() };
+        assert_eq!(p.fracao(), None, "sem medir a pasta, a barra corre sem fim");
+        (p.a_ler, p.lidos) = (1_000, 250);
+        assert_eq!(p.fracao(), Some(0.25));
+        p.lidos = 5_000;
+        assert_eq!(p.fracao(), Some(0.99), "a fase 1 só chega a 100% quando o motor diz");
+        p.linha("31234 shaders in the cache, 12 do not translate, 655 s");
+        assert_eq!(p.fracao(), Some(1.0));
+        p.linha("0 pipelines known, 0 made before (a1b2c3d4e5f60718), 0 bad; 0 to make, 10 processes");
+        assert_eq!(p.fracao(), None, "nada a fazer: a barra corre sem fim");
+        p.linha("5200 pipelines known, 100 made before (9f8e7d6c5b4a3921), 3 bad; 5000 to make, 10 processes");
+        p.linha("1000 of 5000, 120 s");
+        assert_eq!(p.fracao(), Some(0.2));
+    }
+
+    #[test]
+    fn bytes_a_ler_soma_a_pasta_inteira() {
+        let dir = std::env::temp_dir().join(format!("acontese-teste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.rpf"), [0u8; 10]).unwrap();
+        std::fs::write(dir.join("sub").join("b.bin"), [0u8; 20]).unwrap();
+        assert_eq!(bytes_a_ler(&dir), 30);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// As linhas que o `victory preload` escreve (main.rs `Command::Preload`, translate.rs, warm.rs), em ordem.
     #[test]

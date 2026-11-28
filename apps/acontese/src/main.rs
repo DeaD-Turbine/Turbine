@@ -164,7 +164,10 @@ fn start_nvidia(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
         let result = install::nvidia_download(Path::new(&cfg.nvidia_dir), &mut |done, total, text| {
             if last.elapsed().as_millis() >= 120 || done == total {
                 last = std::time::Instant::now();
-                let _ = tasks.send_event(UserEvent::Task(json!({ "kind": "task", "name": "nvidia", "done": done, "total": total, "text": text })));
+                let _ = tasks.send_event(UserEvent::Task(json!({
+                    "kind": "task", "name": "nvidia", "titulo": "Baixando os arquivos oficiais da NVIDIA",
+                    "done": done, "total": total, "text": text,
+                })));
             }
         });
         let (ok, text) = match result {
@@ -216,23 +219,39 @@ fn start_preload(cfg: config::Launcher, tasks: EventLoopProxy<UserEvent>) {
     });
 }
 
-/// O andamento do preparo como a tela mostra: etapa, contagem e tempo (`total` 0 = barra sem fim conhecido).
+/// O andamento do preparo como a tela mostra: etapa, porcentagem, contagem, tempo e quanto falta. A barra vai em
+/// milésimos da etapa; sem fração conhecida (`total` 0), corre sem fim.
 fn andamento(p: &install::Preparo, no_cache: u64, tempo: std::time::Duration) -> Value {
-    let de = |feitos: u64, total: u64| format!("{} de {}", install::milhar(feitos), install::milhar(total));
-    let (titulo, texto, total) = match p.fase {
+    let de = |feitos: u64, total: u64| format!("{} de {} pipelines", install::milhar(feitos), install::milhar(total));
+    let (titulo, texto) = match p.fase {
         2 => (
             "Etapa 2 de 3 · montando as pipelines anotadas pelas partidas",
             if p.total == 0 { "nenhuma anotada ainda: a primeira partida anota".to_owned() } else { de(p.feitos, p.total) },
-            p.total,
         ),
         3 => (
             "Etapa 3 de 3 · guardando na biblioteca de pipelines",
             if p.total == 0 { "nada para guardar ainda".to_owned() } else { de(p.feitos, p.total) },
-            p.total,
         ),
-        _ => ("Etapa 1 de 3 · traduzindo os shaders do jogo", format!("{} shaders no cache", install::milhar(p.feitos.max(no_cache))), 0),
+        _ => {
+            let shaders = format!("{} shaders no cache", install::milhar(p.feitos.max(no_cache)));
+            let texto = if p.a_ler > 0 {
+                format!("{shaders} · {} de {} lidos da pasta do jogo", gb(p.lidos.min(p.a_ler)), gb(p.a_ler))
+            } else {
+                format!("{shaders} · medindo a pasta do jogo…")
+            };
+            ("Etapa 1 de 3 · traduzindo os shaders do jogo", texto)
+        }
     };
-    json!({ "kind": "task", "name": "preload", "titulo": titulo, "text": texto, "done": p.feitos, "total": total, "segundos": tempo.as_secs() })
+    let (done, total) = p.fracao().map_or((0, 0), |f| ((f * 1000.0) as u64, 1000));
+    json!({
+        "kind": "task", "name": "preload", "titulo": titulo, "text": texto,
+        "done": done, "total": total, "segundos": tempo.as_secs(), "resta": p.resta,
+    })
+}
+
+/// 31.987.654.321 bytes → "29,8 GB" (em GiB, como o Explorador do Windows mostra).
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1_073_741_824.0).replace('.', ",")
 }
 
 /// 845 s → "14 min 05 s".

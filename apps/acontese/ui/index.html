@@ -89,7 +89,9 @@ nav a:hover{color:var(--ink)}
 .steps .m{color:var(--muted);font-size:12px;margin-top:4px;word-break:break-all}
 .steps .btn:disabled{opacity:.35;cursor:default}
 .task{display:none;margin:16px 0 6px} .task.on{display:block}
-.task .tk{font:600 12px/1.3 var(--serif);letter-spacing:.16em;color:var(--gold2);margin-bottom:8px}
+.task .tk{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font:600 12px/1.3 var(--serif);letter-spacing:.16em;color:var(--gold2);margin-bottom:8px}
+.task .tk b{font:700 20px/1 var(--serif);letter-spacing:.04em;color:var(--gold);text-shadow:0 0 14px rgba(255,138,61,.35)}
+.task .tm{margin-top:4px;font:12px "Cascadia Mono",Consolas,monospace;color:var(--dim)}
 .task .bar{height:6px;background:rgba(255,255,255,.08);overflow:hidden} .task .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ember),var(--gold2));box-shadow:0 0 12px var(--ember);transition:width .25s}
 .task.busy .bar i{width:32%;animation:vai 1.5s ease-in-out infinite}
 @keyframes vai{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
@@ -151,7 +153,7 @@ footer .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-r
     <div class="panel" id="p-instalar">
       <h2>INSTALAÇÃO</h2><p class="lead">Aponte para a <b>sua</b> cópia do jogo. Nada do jogo é distribuído pelo AconteseNvidia.</p>
       <div class="steps" id="steps"></div>
-      <div class="task" id="task"><div class="tk"></div><div class="bar"><i></i></div><div class="tt"></div><div class="hint"></div></div>
+      <div class="task" id="task"><div class="tk"><span></span><b></b></div><div class="bar"><i></i></div><div class="tt"></div><div class="tm"></div><div class="hint"></div></div>
       <details class="adv"><summary>PASTAS AVANÇADAS</summary>
         <div id="fields"></div>
         <button class="btn" id="savepaths">SALVAR PASTAS</button><button class="btn" id="opendata">ABRIR DADOS E LOGS</button>
@@ -189,8 +191,11 @@ function showTask(m) {
   const pct = m.total ? Math.min(100, (100 * m.done) / m.total) : null;
   t.classList.toggle('busy', pct === null);
   $('#task .bar i').style.width = pct === null ? '' : pct.toFixed(1) + '%';
-  $('#task .tk').textContent = m.titulo || '';
-  $('#task .tt').textContent = (pct === null ? '' : pct.toFixed(0) + '% · ') + (m.text || '') + (m.segundos != null ? ' · ' + tempo(m.segundos) : '');
+  $('#task .tk span').textContent = m.titulo || '';
+  $('#task .tk b').textContent = pct === null ? '' : Math.floor(pct) + '%';
+  $('#task .tt').textContent = m.text || '';
+  $('#task .tm').textContent = [m.segundos != null ? tempo(m.segundos) + ' decorridos' : '',
+    m.resta != null ? 'faltam ' + (m.resta < 60 ? 'menos de 1 min' : '~' + Math.round(m.resta / 60) + ' min') : ''].filter(Boolean).join(' · ');
   $('#task .hint').textContent = m.name === 'preload'
     ? 'Pode deixar rodando: a primeira vez é a mais demorada. Se fechar o launcher, o preparo para; o que ficou pronto fica guardado e o próximo continua dali.'
     : '';
