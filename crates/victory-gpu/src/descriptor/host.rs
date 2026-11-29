@@ -1965,17 +1965,19 @@ pub(crate) const DYNAMIC: u32 = 1 << 18;
 /// play-1125-0127: 27,000 to 35,000 tables a frame, up to 3,285 of them
 /// refused, with 2,639 indirect draws and dispatches).
 fn dynamic_slots(count: u32, null: u32) -> u32 {
-    static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let most = *MOST.get_or_init(|| {
-        std::env::var("VICTORY_DYNAMIC_SLOTS")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(DYNAMIC << 2)
-    });
-    if null < PORTABLE_VIEWS {
-        return DYNAMIC;
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| std::env::var("VICTORY_DYNAMIC_SLOTS").ok().and_then(|v| v.trim().parse().ok()));
+    capped_dynamic_slots(count, null, asked)
+}
+
+/// [`dynamic_slots`] with `VICTORY_DYNAMIC_SLOTS` as `asked`. On a capped host
+/// heap (NVIDIA) the slots come out of the title's, so only an explicit ask
+/// takes more than [`DYNAMIC`], and at most half the heap.
+fn capped_dynamic_slots(count: u32, null: u32, asked: Option<u32>) -> u32 {
+    if null < count || null < PORTABLE_VIEWS {
+        return asked.map_or(DYNAMIC, |a| a.clamp(DYNAMIC, (null / 2).max(DYNAMIC)));
     }
-    null.saturating_sub(count).min(most).max(DYNAMIC)
+    null.saturating_sub(count).min(asked.unwrap_or(DYNAMIC << 2)).max(DYNAMIC)
 }
 
 impl HostHeap {
@@ -3142,7 +3144,7 @@ impl HostHeap {
         raws: &std::collections::HashSet<usize>,
         frame: u64,
         cutoff: u64,
-    ) -> Vec<(u32, usize, bool, bool)> {
+    ) -> Vec<(u32, usize, bool, bool, bool)> {
         self.kept
             .iter()
             .enumerate()
@@ -3154,11 +3156,23 @@ impl HostHeap {
                 };
                 raws.contains(&raw).then(|| {
                     let i = i as u32;
-                    let ok = i < self.count && !self.sampler && self.tabled_lately(i, frame);
-                    (i, raw, ok, seen_since(self.tabled_stamp(i), cutoff, frame))
+                    let title = i < self.count && !self.sampler;
+                    let ok = title && self.tabled_lately(i, frame);
+                    // The fifth: a title slot shaders pick by index (no
+                    // table showed it lately).
+                    (i, raw, ok, seen_since(self.tabled_stamp(i), cutoff, frame), title && !ok)
                 })
             })
             .collect()
+    }
+
+    /// Title slot `index`, picked by index, was put back to null by slot
+    /// eviction and a shader has read it since (`crate::sampled`): it is
+    /// queued as a title write now is, so that the pass over textures
+    /// picked by index makes its texture and the slot again.
+    pub(crate) fn texture_slot_sampled_again(&self, index: u32) {
+        let frame = crate::frame::current();
+        self.queue(super::queue_site::WRITE).written(index, frame, 0, false);
     }
 
     /// Title slot `index` goes back to null at once, its host copy about to
@@ -7103,5 +7117,21 @@ mod bake_flip_tests {
         assert_eq!(cb1(), None);
         drop(cb2);
         assert!(take_pending_list_flip(id2).is_none(), "dropping uncalled closure cleans up entry");
+    }
+}
+
+#[cfg(test)]
+mod dynamic_slots_tests {
+    use super::{DYNAMIC, capped_dynamic_slots};
+
+    #[test]
+    fn capped_heap_takes_an_explicit_ask_up_to_half() {
+        let (count, null) = (1_245_184, 999_999);
+        assert_eq!(capped_dynamic_slots(count, null, None), DYNAMIC);
+        assert_eq!(capped_dynamic_slots(count, null, Some(393_216)), 393_216);
+        assert_eq!(capped_dynamic_slots(count, null, Some(900_000)), null / 2);
+        assert_eq!(capped_dynamic_slots(count, null, Some(1)), DYNAMIC);
+        // An uncapped heap keeps its room-based count.
+        assert_eq!(capped_dynamic_slots(count, (1 << 21) - 1, None), (1 << 21) - 1 - count);
     }
 }

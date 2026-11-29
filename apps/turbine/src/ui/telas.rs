@@ -19,21 +19,28 @@ type Passo<'a> = (&'a str, &'a str, &'a (bool, String), Botoes);
 /// Uma pasta da coluna PASTAS: nome, caminho, escolher, abrir e o rótulo do abrir.
 type Pasta<'a> = (&'a str, String, Option<Acao>, Option<Acao>, &'a str);
 
-pub const FUNDO: Cor = Cor::hex(0x0b0614);
-const PAINEL: Cor = Cor(0.045, 0.024, 0.085, 0.86);
-const LINHA: Cor = Cor(1.0, 1.0, 1.0, 0.10);
-const TEXTO: Cor = Cor::hex(0xf7eef9);
-const APAGADO: Cor = Cor::hex(0xbaa8ca);
-const FRACO: Cor = Cor::hex(0x84719a);
-const ROSA: Cor = Cor::hex(0xff3f8e);
-const LARANJA: Cor = Cor::hex(0xff9a3c);
-const OURO: Cor = Cor::hex(0xffc76a);
-const CIANO: Cor = Cor::hex(0x52e3ff);
-const OK: Cor = Cor::hex(0x5fe3a1);
-const ERRO: Cor = Cor::hex(0xff5c6c);
-const BRANCO: Cor = Cor::hex(0xffffff);
-const SOL: &[(f32, Cor)] = &[(0.0, ROSA), (1.0, LARANJA)];
-const LOGO: &[(f32, Cor)] = &[(0.0, BRANCO), (0.6, Cor::hex(0xffe2ef)), (1.0, Cor::hex(0xff9cc6))];
+// A identidade visual: fundo, painéis, janelas e linhas em cinzas; a cor viva principal e a de contraste; texto e
+// legenda; confirmação, alerta, erro e dica.
+pub const FUNDO: Cor = Cor::hex(0x111216);
+const PAINEL: Cor = Cor::hex(0x292c32);
+const JANELA: Cor = Cor::hex(0x202228);
+const LINHA: Cor = Cor::hex(0x3a3d44);
+const TEXTO: Cor = Cor::hex(0xf4f4f2);
+const APAGADO: Cor = Cor::hex(0xa39fa6);
+const FRACO: Cor = Cor(0.639, 0.624, 0.651, 0.72);
+const PRIMARIA: Cor = Cor::hex(0xf4f4f2);
+const SECUNDARIA: Cor = Cor::hex(0xaeb4be);
+const OK: Cor = Cor::hex(0x4faf7c);
+const ALERTA: Cor = Cor::hex(0xe7b02e);
+const ERRO: Cor = Cor::hex(0xdb4558);
+const DICA: Cor = Cor::hex(0x4a9bd9);
+const SOL: &[(f32, Cor)] = &[(0.0, PRIMARIA), (1.0, PRIMARIA)];
+const LOGO: &[(f32, Cor)] = &[(0.0, PRIMARIA), (1.0, PRIMARIA)];
+/// Raios: painel e janela, cartão interno, botão e campo, chip e etiqueta.
+const R_PAINEL: f32 = 10.0;
+const R_CARTAO: f32 = 8.0;
+const R_BOTAO: f32 = 8.0;
+const R_CHIP: f32 = 6.0;
 
 /// As abas do rodapé, na ordem.
 pub const ABAS: &[(Pagina, &str)] = &[
@@ -102,64 +109,52 @@ impl Pintor<'_> {
             Tipo::Principal => {
                 let linha = Ret::new(r.x, r.y + (r.h - 30.0) / 2.0, r.w, 32.0);
                 if ativo {
-                    if quente {
-                        g.brilho("jogar-luz", ROSA, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.8, 0.40);
-                    }
-                    g.degrade("jogar", SOL, r, 7.0, (r.x, r.y), (r.direita(), r.baixo()));
-                    if quente {
-                        g.arredondado(r, 7.0, BRANCO.a(0.13));
-                    }
-                    g.texto(texto, Estilo::Grande, linha, Alinha::Centro, BRANCO);
+                    g.arredondado(r, R_BOTAO, if quente { SECUNDARIA } else { PRIMARIA });
+                    g.texto(texto, Estilo::Grande, linha, Alinha::Centro, FUNDO);
                 } else {
-                    g.arredondado(r, 7.0, FUNDO.a(0.55));
-                    g.contorno(r, 7.0, LINHA, 1.0);
+                    g.arredondado(r, R_BOTAO, JANELA);
+                    g.contorno(r, R_BOTAO, LINHA, 1.0);
                     g.texto(texto, Estilo::Grande, linha, Alinha::Centro, FRACO);
                 }
             }
             Tipo::Normal => {
-                g.arredondado(r, 5.0, if quente { BRANCO.a(0.10) } else { FUNDO.a(0.35) });
-                let borda = if !ativo {
-                    LINHA
-                } else if quente {
-                    TEXTO.a(0.75)
-                } else {
-                    TEXTO.a(0.30)
-                };
-                g.contorno(r, 5.0, borda, 1.0);
+                g.arredondado(r, R_BOTAO, if quente { LINHA } else { JANELA });
+                let borda = if ativo && quente { SECUNDARIA } else { LINHA };
+                g.contorno(r, R_BOTAO, borda, 1.0);
                 let linha = Ret::new(r.x + 4.0, r.y + (r.h - 16.0) / 2.0, r.w - 8.0, 18.0);
                 g.texto(texto, Estilo::Botao, linha, Alinha::Centro, if ativo { TEXTO } else { FRACO });
             }
             Tipo::Destaque => {
-                let raio = r.h / 2.0;
-                g.arredondado(r, raio, if quente { LARANJA.a(0.24) } else { FUNDO.a(0.74) });
-                g.contorno(r, raio, if !ativo { LINHA } else if quente { OURO } else { LARANJA.a(0.9) }, 1.5);
+                let raio = R_CHIP;
+                g.arredondado(r, raio, if quente { ALERTA.a(0.18) } else { JANELA });
+                g.contorno(r, raio, if ativo { ALERTA } else { LINHA }, 1.0);
                 let linha = Ret::new(r.x + 8.0, r.y + (r.h - 16.0) / 2.0, r.w - 16.0, 18.0);
-                g.texto(texto, Estilo::Botao, linha, Alinha::Centro, if ativo { OURO } else { FRACO });
+                g.texto(texto, Estilo::Botao, linha, Alinha::Centro, if ativo { ALERTA } else { FRACO });
             }
             Tipo::Janela | Tipo::Fechar => {
                 if sobre {
-                    g.retangulo(r, if tipo == Tipo::Fechar { ERRO.a(0.85) } else { BRANCO.a(0.10) });
+                    g.retangulo(r, if tipo == Tipo::Fechar { ERRO } else { LINHA });
                 }
                 g.texto(texto, Estilo::Corpo, Ret::new(r.x, r.y + (r.h - 19.0) / 2.0, r.w, 20.0), Alinha::Centro, TEXTO);
             }
             Tipo::Seta => {
                 if sobre {
-                    g.arredondado(r, 4.0, BRANCO.a(0.12));
+                    g.arredondado(r, R_CHIP, LINHA);
                 }
                 let cor = if sobre { TEXTO } else { APAGADO };
                 g.texto(texto, Estilo::Corpo, Ret::new(r.x, r.y + (r.h - 19.0) / 2.0, r.w, 20.0), Alinha::Centro, cor);
             }
         }
         if foco {
-            g.contorno(r.expandir(3.0), 9.0, CIANO, 2.0);
+            g.contorno(r.expandir(3.0), R_PAINEL, DICA, 2.0);
         }
     }
 }
 
 /// Um painel escuro com borda, atrás do conteúdo das páginas.
 fn caixa(g: &Gfx, r: Ret) {
-    g.arredondado(r, 10.0, PAINEL);
-    g.contorno(r, 10.0, LINHA, 1.0);
+    g.arredondado(r, R_PAINEL, PAINEL);
+    g.contorno(r, R_PAINEL, LINHA, 1.0);
 }
 
 /// Uma etiqueta "✓ texto" que termina em `x_dir`; volta a largura.
@@ -167,9 +162,9 @@ fn etiqueta(g: &Gfx, x_dir: f32, y: f32, ok: bool, texto: &str) -> f32 {
     let rotulo = format!("{}  {texto}", if ok { "✓" } else { "✕" });
     let (w, _) = g.medir(&rotulo, Estilo::Pequeno);
     let r = Ret::new(x_dir - w - 24.0, y, w + 24.0, 27.0);
-    g.arredondado(r, 13.5, FUNDO.a(0.66));
-    g.contorno(r, 13.5, if ok { OK.a(0.55) } else { ERRO.a(0.7) }, 1.0);
-    let cor = if ok { TEXTO } else { Cor::hex(0xffc9cf) };
+    g.arredondado(r, R_CHIP, JANELA);
+    g.contorno(r, R_CHIP, if ok { OK } else { ERRO }, 1.0);
+    let cor = if ok { TEXTO } else { ERRO };
     g.texto(&rotulo, Estilo::Pequeno, Ret::new(r.x + 12.0, r.y + 5.0, w + 6.0, 18.0), Alinha::Esq, cor);
     r.w
 }
@@ -187,30 +182,10 @@ pub fn fundo(g: &Gfx, d: &Dados, w: f32, h: f32) {
     g.degrade("topo", &topo, Ret::new(0.0, 0.0, w, 110.0), 0.0, (0.0, 0.0), (0.0, 110.0));
 }
 
-/// A arte de reserva, quando não há capa: pôr do sol de Leonida desenhado aqui (céu, sol com faixas e mar).
+/// A arte de reserva, quando não há capa: um degradê dos cinzas da identidade.
 fn arte(g: &Gfx, w: f32, h: f32) {
-    let horizonte = h * 0.70;
-    let ceu = [(0.0, Cor::hex(0x1a0b3d)), (0.55, Cor::hex(0xb8306f)), (0.82, Cor::hex(0xff8f5a)), (1.0, Cor::hex(0xffc477))];
-    g.degrade("ceu", &ceu, Ret::new(0.0, 0.0, w, horizonte), 0.0, (0.0, 0.0), (0.0, horizonte));
-    let (cx, cy, r) = (w * 0.5, horizonte - h * 0.06, h * 0.26);
-    g.brilho("sol-luz", Cor::hex(0xff7aa8), cx, cy, r * 1.9, 0.5);
-    g.recortar(Ret::new(0.0, 0.0, w, horizonte));
-    let disco = [(0.0, Cor::hex(0xffe27a)), (0.55, Cor::hex(0xff8a5c)), (1.0, Cor::hex(0xff3f8e))];
-    g.degrade("sol", &disco, Ret::new(cx - r, cy - r, 2.0 * r, 2.0 * r), r, (cx, cy - r), (cx, cy + r));
-    for i in 0..6 {
-        let f = i as f32;
-        let y = cy + r * 0.08 + f * r * 0.16;
-        g.retangulo(Ret::new(cx - r, y, 2.0 * r, 2.0 + f * 2.4), Cor::hex(0xff9a62));
-    }
-    g.soltar();
-    let mar = [(0.0, Cor::hex(0x3a1550)), (1.0, FUNDO)];
-    g.degrade("mar", &mar, Ret::new(0.0, horizonte, w, h - horizonte), 0.0, (0.0, horizonte), (0.0, h));
-    for i in 0..7 {
-        let f = i as f32;
-        let largura = r * (1.6 - f * 0.18);
-        let y = horizonte + 8.0 + f * f * 4.0;
-        g.arredondado(Ret::new(cx - largura / 2.0, y, largura, 2.0), 1.0, LARANJA.a(0.5 - f * 0.06));
-    }
+    let ceu = [(0.0, FUNDO), (0.6, JANELA), (1.0, FUNDO)];
+    g.degrade("ceu", &ceu, Ret::new(0.0, 0.0, w, h), 0.0, (0.0, 0.0), (0.0, h));
 }
 
 /// As brasas subindo.
@@ -219,12 +194,11 @@ pub fn brasas(g: &Gfx, lista: &[Brasa]) {
         let vida = (b.vida / b.max).clamp(0.0, 1.0);
         let alfa = (vida * std::f32::consts::PI).sin() * 0.9;
         let (nome, cor) = match b.cor {
-            0 => ("brasa-0", LARANJA),
-            1 => ("brasa-1", ROSA),
-            _ => ("brasa-2", OURO),
+            0 | 1 => ("brasa-0", PRIMARIA),
+            _ => ("brasa-2", SECUNDARIA),
         };
-        g.brilho(nome, cor, b.x, b.y, b.raio * 4.5, alfa * 0.45);
-        g.circulo(b.x, b.y, b.raio * 0.55, cor.a(alfa));
+        g.brilho(nome, cor, b.x, b.y, b.raio * 4.5, alfa * 0.15);
+        g.circulo(b.x, b.y, b.raio * 0.55, cor.a(alfa * 0.5));
     }
 }
 
@@ -233,7 +207,7 @@ pub fn topo(p: &mut Pintor, w: f32) {
     let g = p.g;
     let marca = Ret::new(16.0, 11.0, 28.0, 24.0);
     g.degrade("marca", SOL, marca, 5.0, (marca.x, marca.y), (marca.direita(), marca.baixo()));
-    g.texto("TB", Estilo::Botao, Ret::new(marca.x, marca.y + 4.0, marca.w, 16.0), Alinha::Centro, BRANCO);
+    g.texto("TB", Estilo::Botao, Ret::new(marca.x, marca.y + 4.0, marca.w, 16.0), Alinha::Centro, FUNDO);
     g.texto("TURBINE", Estilo::Aba, Ret::new(54.0, 15.0, 300.0, 18.0), Alinha::Esq, TEXTO.a(0.92));
     p.botao(Ret::new(w - 92.0, 0.0, 46.0, 34.0), "—", Tipo::Janela, Some(Acao::Minimizar));
     p.botao(Ret::new(w - 46.0, 0.0, 46.0, 34.0), "✕", Tipo::Fechar, Some(Acao::Fechar));
@@ -260,8 +234,8 @@ pub fn abas(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         };
         g.texto(nome, Estilo::Aba, Ret::new(r.x, barra.y + 20.0, r.w, 18.0), Alinha::Centro, cor);
         if ativa {
-            let traco = Ret::new(r.x + 12.0, barra.baixo() - 11.0, r.w - 24.0, 2.5);
-            g.degrade("aba", SOL, traco, 1.2, (traco.x, 0.0), (traco.direita(), 0.0));
+            let traco = Ret::new(r.x + 12.0, barra.baixo() - 11.0, r.w - 24.0, 3.0);
+            g.degrade("aba", SOL, traco, 1.5, (traco.x, 0.0), (traco.direita(), 0.0));
         }
         x += r.w;
     }
@@ -274,8 +248,8 @@ pub fn aviso(g: &Gfx, w: f32, h: f32, ok: bool, texto: &str, alfa: f32) {
     let largura = (w - 120.0).min(720.0);
     let altura = g.altura_paragrafo(texto, Estilo::Corpo, largura - 40.0) + 26.0;
     let r = Ret::new((w - largura) / 2.0, h - RODAPE - altura - 18.0, largura, altura);
-    g.arredondado(r, 8.0, FUNDO.a(0.94 * alfa));
-    g.contorno(r, 8.0, LINHA.a(0.10 * alfa), 1.0);
+    g.arredondado(r, R_CARTAO, JANELA.a(alfa));
+    g.contorno(r, R_CARTAO, LINHA.a(alfa), 1.0);
     g.retangulo(Ret::new(r.x, r.y + 8.0, 3.0, r.h - 16.0), (if ok { OK } else { ERRO }).a(alfa));
     g.paragrafo(texto, Estilo::Corpo, Ret::new(r.x + 22.0, r.y + 13.0, largura - 40.0, altura), TEXTO.a(alfa));
 }
@@ -300,7 +274,7 @@ pub fn inicio(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     g.texto_degrade("TURBINE", Estilo::Logo, Ret::new(x, y, largura, 72.0), Alinha::Dir, "logo", LOGO);
     y += 70.0;
     g.texto("DESEMPENHO PARA NVIDIA RTX", Estilo::LogoSub, Ret::new(x + 1.0, y + 2.0, largura, 22.0), Alinha::Dir, FUNDO.a(0.6));
-    g.texto("DESEMPENHO PARA NVIDIA RTX", Estilo::LogoSub, Ret::new(x, y, largura, 22.0), Alinha::Dir, CIANO);
+    g.texto("DESEMPENHO PARA NVIDIA RTX", Estilo::LogoSub, Ret::new(x, y, largura, 22.0), Alinha::Dir, SECUNDARIA);
     y += 42.0;
 
     let preparando = d.tarefa.is_some_and(|t| t.nome == "preload");
@@ -354,7 +328,7 @@ pub fn inicio(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         y += 20.0;
     }
     if !f.notas.is_empty() {
-        g.texto(&f.notas.join(" · "), Estilo::Pequeno, Ret::new(x - 120.0, y, largura + 120.0, 18.0), Alinha::Dir, OURO);
+        g.texto(&f.notas.join(" · "), Estilo::Pequeno, Ret::new(x - 120.0, y, largura + 120.0, 18.0), Alinha::Dir, ALERTA);
         y += 20.0;
     }
     let dica = if f.jogo.0 {
@@ -415,7 +389,7 @@ pub fn opcoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         let x = painel.x + 28.0 + i as f32 * (largura + 28.0);
         let mut y = topo;
         if !nome.is_empty() {
-            g.texto(nome, Estilo::Aba, Ret::new(x + 14.0, y, largura, 18.0), Alinha::Esq, CIANO);
+            g.texto(nome, Estilo::Aba, Ret::new(x + 14.0, y, largura, 18.0), Alinha::Esq, SECUNDARIA);
         }
         y += 26.0;
         for item in *itens {
@@ -432,10 +406,10 @@ fn linha_opcao(p: &mut Pintor, r: Ret, item: &'static Item, linhas: &[(String, S
     let nome = item.values.iter().find(|(v, _)| *v == atual).map_or(atual, |(_, n)| *n);
     let (sobre, foco) = p.alvo(r, Acao::Opcao { var: item.var, passo: 1 }, true);
     if sobre || foco {
-        g.arredondado(r, 6.0, BRANCO.a(0.05));
+        g.arredondado(r, R_CARTAO, JANELA);
     }
     if foco {
-        g.retangulo(Ret::new(r.x, r.y + 9.0, 3.0, r.h - 18.0), CIANO);
+        g.retangulo(Ret::new(r.x, r.y + 9.0, 3.0, r.h - 18.0), DICA);
     }
     let texto = r.w - 262.0;
     let y_rotulo = if item.help.is_empty() { r.y + 17.0 } else { r.y + 8.0 };
@@ -446,8 +420,8 @@ fn linha_opcao(p: &mut Pintor, r: Ret, item: &'static Item, linhas: &[(String, S
         g.texto(item.help, Estilo::Pequeno, Ret::new(r.x + 14.0, r.y + 28.0, texto, 16.0), Alinha::Esq, FRACO);
     }
     let seletor = Ret::new(r.direita() - 232.0, r.y + (r.h - 32.0) / 2.0, 222.0, 32.0);
-    g.arredondado(seletor, 5.0, FUNDO.a(0.55));
-    g.contorno(seletor, 5.0, if foco { CIANO.a(0.7) } else { LINHA }, 1.0);
+    g.arredondado(seletor, R_BOTAO, JANELA);
+    g.contorno(seletor, R_BOTAO, if foco { DICA } else { LINHA }, 1.0);
     g.texto(nome, Estilo::Botao, Ret::new(seletor.x + 32.0, seletor.y + 8.0, seletor.w - 64.0, 18.0), Alinha::Centro, TEXTO);
     p.botao(Ret::new(seletor.x + 2.0, seletor.y + 2.0, 28.0, 28.0), "◀", Tipo::Seta, Some(Acao::Opcao { var: item.var, passo: -1 }));
     p.botao(Ret::new(seletor.direita() - 30.0, seletor.y + 2.0, 28.0, 28.0), "▶", Tipo::Seta, Some(Acao::Opcao { var: item.var, passo: 1 }));
@@ -455,13 +429,13 @@ fn linha_opcao(p: &mut Pintor, r: Ret, item: &'static Item, linhas: &[(String, S
 
 /// O andamento de uma tarefa: título, porcentagem, barra, texto, tempo e a dica.
 fn bloco_tarefa(g: &Gfx, r: Ret, t: &Tarefa, agora: f32) {
-    g.texto(&t.titulo, Estilo::Forte, Ret::new(r.x, r.y, r.w - 90.0, 18.0), Alinha::Esq, OURO);
+    g.texto(&t.titulo, Estilo::Forte, Ret::new(r.x, r.y, r.w - 90.0, 18.0), Alinha::Esq, ALERTA);
     if let Some(f) = t.fracao {
         let pct = format!("{}%", (f * 100.0).floor() as i32);
-        g.texto(&pct, Estilo::Porcento, Ret::new(r.direita() - 90.0, r.y - 6.0, 90.0, 28.0), Alinha::Dir, OURO);
+        g.texto(&pct, Estilo::Porcento, Ret::new(r.direita() - 90.0, r.y - 6.0, 90.0, 28.0), Alinha::Dir, TEXTO);
     }
     let barra = Ret::new(r.x, r.y + 28.0, r.w, 8.0);
-    g.arredondado(barra, 4.0, BRANCO.a(0.08));
+    g.arredondado(barra, 4.0, LINHA);
     match t.fracao {
         Some(f) => {
             let cheio = Ret::new(barra.x, barra.y, (barra.w * f.clamp(0.0, 1.0)).max(8.0), barra.h);
@@ -549,7 +523,7 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         let linha = Ret::new(esquerda.x, y, esquerda.w, 62.0);
         let ocupado: f32 = botoes.iter().map(|(_, l, _)| l + 8.0).sum();
         let texto_w = linha.w - 84.0 - ocupado;
-        g.texto(num, Estilo::Forte, Ret::new(linha.x, y + 13.0, 34.0, 20.0), Alinha::Esq, ROSA);
+        g.texto(num, Estilo::Forte, Ret::new(linha.x, y + 13.0, 34.0, 20.0), Alinha::Esq, SECUNDARIA);
         let marca = if *ok { "✓" } else { "✕" };
         g.texto(marca, Estilo::Forte, Ret::new(linha.x + 38.0, y + 12.0, 20.0, 20.0), Alinha::Esq, if *ok { OK } else { ERRO });
         g.texto(nome, Estilo::Forte, Ret::new(linha.x + 60.0, y + 12.0, texto_w, 20.0), Alinha::Esq, TEXTO);
@@ -570,7 +544,7 @@ pub fn instalacao(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     let x = esquerda.direita() + 28.0;
     let direita = Ret::new(x, painel.y + 26.0, painel.direita() - 28.0 - x, painel.h - 52.0);
     g.linha(x - 14.0, painel.y + 24.0, x - 14.0, painel.baixo() - 24.0, LINHA, 1.0);
-    g.texto("PASTAS", Estilo::Aba, Ret::new(direita.x, direita.y, 200.0, 18.0), Alinha::Esq, CIANO);
+    g.texto("PASTAS", Estilo::Aba, Ret::new(direita.x, direita.y, 200.0, 18.0), Alinha::Esq, SECUNDARIA);
     let c = d.cfg;
     let capa = if c.capa.is_empty() { "a arte do seu jogo (xbs_splash.png)".to_owned() } else { c.capa.clone() };
     let pai = |s: &str| std::path::Path::new(s).parent().map_or(String::new(), |p| p.to_string_lossy().into_owned());
@@ -616,7 +590,7 @@ pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     let largura = (painel.w - 60.0).min(880.0);
     g.texto("ATUALIZAÇÕES", Estilo::Titulo, Ret::new(x - 2.0, painel.y + 18.0, 500.0, 40.0), Alinha::Esq, TEXTO);
     let mut y = painel.y + 78.0;
-    g.texto(&format!("Versão instalada: v{}", d.versao), Estilo::Forte, Ret::new(x, y, largura, 20.0), Alinha::Esq, OURO);
+    g.texto(&format!("Versão instalada: v{}", d.versao), Estilo::Forte, Ret::new(x, y, largura, 20.0), Alinha::Esq, TEXTO);
     y += 34.0;
     let a = d.atualizacao;
     let (cor, situacao) = if a.procurando {
@@ -655,7 +629,7 @@ pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     if let Some(v) = &a.nova
         && !v.notas.trim().is_empty()
     {
-        g.texto("O QUE MUDOU", Estilo::Aba, Ret::new(x, y, 300.0, 18.0), Alinha::Esq, CIANO);
+        g.texto("O QUE MUDOU", Estilo::Aba, Ret::new(x, y, 300.0, 18.0), Alinha::Esq, SECUNDARIA);
         y += 26.0;
         let notas: String = v.notas.chars().take(1500).collect();
         let caixa_notas = Ret::new(x, y, largura, (codigo_y - y - 12.0).max(0.0));
@@ -665,7 +639,7 @@ pub fn atualizacoes(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
     }
 
     // O código aberto: o motor e o launcher, desta versão.
-    g.texto("CÓDIGO ABERTO", Estilo::Aba, Ret::new(x, codigo_y, 300.0, 18.0), Alinha::Esq, CIANO);
+    g.texto("CÓDIGO ABERTO", Estilo::Aba, Ret::new(x, codigo_y, 300.0, 18.0), Alinha::Esq, SECUNDARIA);
     let sobre = if d.foto.codigo.is_some() {
         "O motor e o launcher são código aberto (GPL). O código está na pasta codigo-fonte, ao lado do launcher, e o desta versão também fica no GitHub: dá para editar, compilar e mandar melhorias."
     } else {
@@ -710,19 +684,19 @@ pub fn log(p: &mut Pintor, d: &Dados, w: f32, h: f32) {
         let r = Ret::new(lista.x, y, lista.w, 42.0);
         let (sobre, foco) = p.alvo(r, Acao::Abrir(caminho.clone()), true);
         if sobre || foco {
-            g.arredondado(r, 5.0, BRANCO.a(0.06));
+            g.arredondado(r, R_CARTAO, JANELA);
         }
         if foco {
-            g.contorno(r, 5.0, CIANO, 1.5);
+            g.contorno(r, R_CARTAO, DICA, 1.5);
         }
         g.texto(nome, Estilo::Mono, Ret::new(r.x + 10.0, y + 5.0, r.w - 20.0, 16.0), Alinha::Esq, TEXTO);
         g.texto(detalhe, Estilo::Pequeno, Ret::new(r.x + 10.0, y + 22.0, r.w - 20.0, 16.0), Alinha::Esq, FRACO);
         y += 46.0;
     }
     let fim = Ret::new(lista.direita() + 22.0, painel.y + 96.0, painel.direita() - lista.direita() - 44.0, painel.h - 118.0);
-    g.arredondado(fim, 6.0, FUNDO.a(0.6));
+    g.arredondado(fim, R_CARTAO, JANELA);
     let (nome, linhas) = &d.log.cauda;
-    g.texto(&format!("FIM DE {nome}"), Estilo::Botao, Ret::new(fim.x + 14.0, fim.y + 10.0, fim.w - 28.0, 16.0), Alinha::Esq, CIANO);
+    g.texto(&format!("FIM DE {nome}"), Estilo::Botao, Ret::new(fim.x + 14.0, fim.y + 10.0, fim.w - 28.0, 16.0), Alinha::Esq, SECUNDARIA);
     g.recortar(Ret::new(fim.x, fim.y + 32.0, fim.w, fim.h - 40.0));
     let cabem = ((fim.h - 44.0) / 16.0).max(0.0) as usize;
     let inicio = linhas.len().saturating_sub(cabem);

@@ -96,23 +96,31 @@ pub enum Estilo {
 }
 
 impl Estilo {
-    /// Família, tamanho, peso, largura (4 semicondensada, 5 normal) e espaço entre as letras.
+    /// Família, tamanho, peso, largura (5 normal) e espaço entre as letras. Identidade visual: Inter no texto e nos
+    /// títulos, JetBrains Mono nos dados; texto 14, legenda 12, título de tela 20, títulos em 600.
     fn spec(self) -> (&'static str, f32, i32, i32, f32) {
         match self {
-            Estilo::Logo => ("Bahnschrift", 62.0, 700, 4, 3.0),
-            Estilo::LogoSub => ("Bahnschrift", 15.0, 600, 5, 8.0),
-            Estilo::Grande => ("Bahnschrift", 25.0, 700, 4, 5.0),
-            Estilo::Titulo => ("Bahnschrift", 30.0, 700, 4, 3.0),
-            Estilo::Aba => ("Bahnschrift", 13.0, 600, 5, 2.2),
-            Estilo::Botao => ("Bahnschrift", 12.5, 600, 5, 1.8),
-            Estilo::Corpo => ("Segoe UI", 13.5, 400, 5, 0.0),
-            Estilo::Forte => ("Bahnschrift", 14.0, 600, 5, 1.0),
-            Estilo::FortePequeno => ("Bahnschrift", 12.5, 600, 4, 0.3),
-            Estilo::Pequeno => ("Segoe UI", 12.0, 400, 5, 0.0),
-            Estilo::Mono => ("Consolas", 12.0, 400, 5, 0.0),
-            Estilo::Porcento => ("Bahnschrift", 22.0, 700, 4, 0.5),
+            Estilo::Logo => (INTER, 56.0, 600, 5, 2.0),
+            Estilo::LogoSub => (INTER, 12.0, 600, 5, 3.0),
+            Estilo::Grande => (INTER, 16.0, 600, 5, 1.5),
+            Estilo::Titulo => (INTER, 20.0, 600, 5, 0.3),
+            Estilo::Aba => (INTER, 12.0, 600, 5, 1.2),
+            Estilo::Botao => (INTER, 12.0, 600, 5, 0.8),
+            Estilo::Corpo => (INTER, 14.0, 400, 5, 0.0),
+            Estilo::Forte => (INTER, 14.0, 600, 5, 0.2),
+            Estilo::FortePequeno => (INTER, 12.5, 600, 5, 0.0),
+            Estilo::Pequeno => (INTER, 12.0, 400, 5, 0.0),
+            Estilo::Mono => (MONO, 12.0, 400, 5, 0.0),
+            Estilo::Porcento => (INTER, 20.0, 600, 5, 0.3),
         }
     }
+}
+
+/// As fontes da identidade visual, e as do Windows no lugar delas quando não estão instaladas.
+const INTER: &str = "Inter";
+const MONO: &str = "JetBrains Mono";
+fn reserva(familia: &str) -> &'static str {
+    if familia == MONO { "Consolas" } else { "Segoe UI" }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -459,11 +467,26 @@ impl Gfx {
         true
     }
 
+    /// Se a família de fontes está instalada no Windows.
+    fn tem_fonte(&self, familia: &str) -> bool {
+        // SAFETY: a coleção de fontes do sistema e uma busca por nome nela.
+        unsafe {
+            let mut colecao = None;
+            if self.dw.GetSystemFontCollection(&mut colecao, false).is_err() {
+                return false;
+            }
+            let Some(colecao) = colecao else { return false };
+            let (mut indice, mut existe) = (0u32, windows::core::BOOL(0));
+            colecao.FindFamilyName(&HSTRING::from(familia), &mut indice, &mut existe).is_ok() && existe.as_bool()
+        }
+    }
+
     fn formato(&self, e: Estilo) -> Option<IDWriteTextFormat> {
         if let Some(f) = self.formatos.borrow().get(&e) {
             return Some(f.clone());
         }
         let (familia, tamanho, peso, largura, _) = e.spec();
+        let familia = if self.tem_fonte(familia) { familia } else { reserva(familia) };
         // SAFETY: formato de texto do DirectWrite; uma família que falta cai na do sistema.
         let f = unsafe {
             let f = self

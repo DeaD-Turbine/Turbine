@@ -133,6 +133,24 @@ fn hot_textures() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_HOT").is_none_or(|v| v != "0"))
 }
 
+/// Whether a guarded texture the guard saw no write to is hashed rarely
+/// (`VICTORY_TEXTURE_RARE_HASH=1`; off unless given): on its turn every 64th
+/// frame instead of every eighth, and not hot from its first check. One the
+/// hash then finds changed is hot as before ([`HOT_FRAMES`]), so a video
+/// written through another view shows up to 64 frames late at its start
+/// only. In the street (2026-11-29, RTX 4060 Ti, three runs, about 160
+/// five-second lines) these hashes read 27-30 MB a frame (up to 300) and
+/// found no change the guard had not seen; the longest texture of each
+/// refresh flush, 13 ms a frame summed, held the flushes' ends.
+fn rare_hashes() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_TEXTURE_RARE_HASH") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_RARE_HASH").is_some_and(|v| v == "1"))
+}
+
 // SAFETY: the staging mapping is written only at submission, under
 // `last`'s lock; the title memory is only read.
 unsafe impl Send for Staging {}
@@ -1481,17 +1499,19 @@ impl Staging {
             && *GUARD.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_GUARD").is_none_or(|v| v != "0"))
             && let Some((now, written)) = waited(1, || crate::watch::writes(start, start + size, true))
         {
-            const HASH_EVERY: u64 = 8;
+            let rare = rare_hashes();
+            let hash_every: u64 = if rare { 64 } else { 8 };
             let unwritten = last.asked != 0 && written.iter().all(|&(_, w)| w <= last.asked);
             last.asked = now;
             let frame = crate::frame::current();
             let turn = frame
                 .wrapping_add((start >> 16) as u64)
-                .is_multiple_of(HASH_EVERY);
+                .is_multiple_of(hash_every);
             // A texture starts hot: one written that way from its first
             // frames on changes before the hash has ever caught it.
+            // ([`rare_hashes`]: not, it waits for its turn; 1 marks it checked.)
             if last.hot_until == 0 {
-                last.hot_until = frame + HOT_FRAMES;
+                last.hot_until = if rare { 1 } else { frame + HOT_FRAMES };
             }
             let hot = hot_textures() && frame < last.hot_until;
             if !exact && unwritten && !turn && !hot {
