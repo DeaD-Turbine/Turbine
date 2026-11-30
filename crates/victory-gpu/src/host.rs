@@ -6401,15 +6401,20 @@ impl Host {
             batch.refresh_ahead(runs, |list, i| own.as_ref().is_some_and(|own| own.takes(list, i)));
         }
         stage.next("submit: the lists' steps");
-        for list in runs {
+        // Cold textures moved to the PC's memory: copied ahead of the first list, which runs first.
+        let moves = if runs.is_empty() { Vec::new() } else { crate::resource::take_moves() };
+        for (i, list) in runs.iter().enumerate() {
             list.run_deferred(&mut batch, &air, |i| own.as_ref().is_some_and(|own| own.takes(list, i)));
             firsts.push(lists.len());
             // (None unless `VICTORY_PRELUDE_UPLOADS=1`.)
             let uploads = list.prelude_uploads(&mut batch);
-            if let Some(prelude) = list.prelude(&uploads) {
+            if let Some(prelude) = list.prelude(&uploads, if i == 0 { &moves } else { &[] }) {
                 lists.push(Some(prelude));
             }
             lists.push(list.list.cast().ok());
+        }
+        for (old, _) in moves {
+            retire(old);
         }
         batch.fill();
         stage.next("submit: the last refreshes");
@@ -7571,7 +7576,12 @@ impl HostList {
     /// `crate::texture::prelude_uploads`) are copied into their host copies
     /// here, right before the list runs (Belobug/VIctory-Belobug-AMD
     /// 5d6bd84).
-    fn prelude(&self, uploads: &[(crate::texture::PreludeUpload, bool)]) -> Option<ID3D12CommandList> {
+    #[allow(clippy::type_complexity)]
+    fn prelude(
+        &self,
+        uploads: &[(crate::texture::PreludeUpload, bool)],
+        moves: &[(std::sync::Arc<crate::resource::HostTexture>, std::sync::Arc<crate::resource::HostTexture>)],
+    ) -> Option<ID3D12CommandList> {
         const COPY_DEST: u32 = 0x400;
         const COPY_SOURCE: u32 = 0x800;
         let host_state = |state: u32| D3D12_RESOURCE_STATES(state as i32);
@@ -7626,6 +7636,25 @@ impl HostList {
                 }
             }
         }
+        // Cold textures moved to the PC's memory (`crate::resource::take_moves`): the card's copy is read in the copy
+        // source state, the new one (made in the copy destination state) is left in the state the card's was in.
+        for (from, to) in moves {
+            let real = from.state.load(Ordering::Relaxed);
+            let key = std::sync::Arc::as_ptr(from) as usize;
+            copying.insert(key, COPY_SOURCE);
+            if real != COPY_SOURCE {
+                to_copy.push(transition(&from.texture, host_state(real), host_state(COPY_SOURCE)));
+                if !states.contains_key(&key) {
+                    barriers.push(transition(&from.texture, host_state(COPY_SOURCE), host_state(real)));
+                }
+            }
+            let key = std::sync::Arc::as_ptr(to) as usize;
+            copying.insert(key, COPY_DEST);
+            if !states.contains_key(&key) && real != COPY_DEST && real != COPY_SOURCE {
+                barriers.push(transition(&to.texture, host_state(COPY_DEST), host_state(real)));
+                to.state.store(real, Ordering::Relaxed);
+            }
+        }
         // The uploads decided at submission: each host copy to the copy
         // destination state, and from there to the state the list starts
         // with (back to its real state if the list does not use it).
@@ -7666,7 +7695,7 @@ impl HostList {
             (real != *first)
                 .then(|| transition(&copy.texture, host_state(real), host_state(*first)))
         }));
-        if barriers.is_empty() && syncs.is_empty() && uploads.is_empty() {
+        if barriers.is_empty() && syncs.is_empty() && uploads.is_empty() && moves.is_empty() {
             return None;
         }
         let mut held = self.prelude.lock().unwrap_or_else(|e| e.into_inner());
@@ -7695,6 +7724,9 @@ impl HostList {
                 }
                 for (depth, twin, colour) in &syncs {
                     record_twin_copy(list, &depth.texture, twin, *colour);
+                }
+                for (from, to) in moves {
+                    list.CopyResource(&to.texture, &from.texture);
                 }
                 for (upload, _) in uploads {
                     upload.record(list);
