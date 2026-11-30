@@ -2,7 +2,7 @@
 name = "turbine"
 description = "Turbine: launcher, instalador e configurações do motor VIctory para NVIDIA RTX"
 # A versão do launcher é a da Release (tag vX.Y.Z): a atualização automática compara por ela.
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
