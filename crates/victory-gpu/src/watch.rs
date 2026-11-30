@@ -54,6 +54,12 @@ fn parts_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_PAGE_PARTS").is_none_or(|v| v != "0"))
 }
 
+/// Whether a refresh copies the 4 KiB parts returned by Windows rather than
+/// the enclosing 64 KiB pages (`VICTORY_PAGE_PARTS`).
+pub(crate) fn page_parts() -> bool {
+    parts_on()
+}
+
 impl Journal {
     /// Page `page` was found written by asking `now`: the parts in `parts`
     /// (a bit each). The asking that found it written before (0: none).
@@ -185,6 +191,46 @@ fn waited<T>(_: usize, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Waits for the guards' lock by the line that asked and the thread's name: waits, nanoseconds.
+#[cfg(feature = "diagnostics")]
+static GUARD_WAITS: Mutex<Vec<((u32, String), [u64; 2])>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "diagnostics")]
+fn guard_waited(at: &std::panic::Location<'static>, ns: u64) {
+    let name = std::thread::current().name().unwrap_or("?").to_string();
+    let key = (at.line(), name);
+    let mut all = GUARD_WAITS.lock().unwrap_or_else(|e| e.into_inner());
+    match all.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, v)) => {
+            v[0] += 1;
+            v[1] += ns;
+        }
+        None => all.push((key, [1, ns])),
+    }
+}
+
+/// [`GUARD_WAITS`], taken, the longest first, per frame.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn guard_waits(frames: f64) -> String {
+    let mut all = std::mem::take(&mut *GUARD_WAITS.lock().unwrap_or_else(|e| e.into_inner()));
+    // (Threads of a pool by the pool's name: digits at the end left out.)
+    let mut merged: Vec<((u32, String), [u64; 2])> = Vec::new();
+    for ((line, name), v) in all.drain(..) {
+        let key = (line, name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').to_string());
+        match merged.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, w)) => (w[0], w[1]) = (w[0] + v[0], w[1] + v[1]),
+            None => merged.push((key, v)),
+        }
+    }
+    merged.sort_by_key(|(_, v)| std::cmp::Reverse(v[1]));
+    let parts: Vec<String> = merged
+        .iter()
+        .take(10)
+        .map(|((line, name), v)| format!("watch.rs:{line} on {name} {:.0} {:.2} ms", v[0] as f64 / frames, v[1] as f64 / 1e6 / frames))
+        .collect();
+    parts.join("; ")
+}
+
 /// [`WAITS`], taken, for the log: per frame.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn lock_waits(frames: f64) -> String {
@@ -259,6 +305,37 @@ thread_local! {
 /// last asked, in order, each once, with their written parts; `None` if the range is not write-watched
 /// memory of one reservation. The caller holds the range ([`Asking`]).
 fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
+    kernel_written_as(first, last, 2)
+}
+
+/// Per caller (0 ask_ahead's runs, 1 ask_rest, 2 writes): askings, µs, pages found, MB spanned, failed.
+pub(crate) static ASKS_BY: [[std::sync::atomic::AtomicU64; 5]; 3] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 5] }; 3];
+
+pub(crate) fn asks_line(frames: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let n = ["ahead", "rest", "writes"];
+    let mut out = String::new();
+    for (k, a) in ASKS_BY.iter().enumerate() {
+        let v: Vec<f64> = a.iter().map(|x| x.swap(0, Relaxed) as f64 / frames).collect();
+        out += &format!("{}: {:.0} askings, {:.2} ms, {:.0} pages found, {:.0} MB spanned, {:.1} failed; ", n[k], v[0], v[1] / 1000.0, v[2], v[3] / 1048576.0, v[4]);
+    }
+    tracing::info!("kernel write-watch askings per frame, by caller: {out}");
+}
+
+fn kernel_written_as(first: usize, last: usize, kind: usize) -> Option<Vec<(usize, u16)>> {
+    let t0 = std::time::Instant::now();
+    let r = kernel_written_raw(first, last);
+    use std::sync::atomic::Ordering::Relaxed;
+    let a = &ASKS_BY[kind];
+    a[0].fetch_add(1, Relaxed);
+    a[1].fetch_add(t0.elapsed().as_micros() as u64, Relaxed);
+    a[2].fetch_add(r.as_ref().map_or(0, |p| p.len() as u64), Relaxed);
+    a[3].fetch_add(((last - first) * PAGE) as u64, Relaxed);
+    a[4].fetch_add(u64::from(r.is_none()), Relaxed);
+    r
+}
+
+fn kernel_written_raw(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     FOUND.with(|found| {
@@ -569,7 +646,7 @@ fn ask_rest(ranges: &[(usize, usize)]) {
         }
         let (first, last) = (start / PAGE, end.div_ceil(PAGE));
         if !ahead.iter().any(|&(a, b)| a <= first && last <= b)
-            && let Some(pages) = kernel_written(first, last)
+            && let Some(pages) = kernel_written_as(first, last, 1)
         {
             written.extend(pages);
             ahead.push((first, last));
@@ -642,7 +719,7 @@ fn ask_run(pieces: &[(usize, usize)], asked: &mut Vec<(usize, usize)>, written: 
     }
     let first = pieces[0].0;
     let last = pieces.iter().map(|p| p.1).max().unwrap_or(first);
-    if let Some(pages) = kernel_written(first, last) {
+    if let Some(pages) = kernel_written_as(first, last, 0) {
         written.extend(pages);
         asked.push((first, last));
         return;
@@ -1754,12 +1831,20 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
 
 /// The guards' lock, with what faults opened without it settled first
 /// ([`settle`]).
+#[track_caller]
 fn guards() -> std::sync::MutexGuard<'static, Guards> {
     let mut g = match GUARDS.try_lock() {
         Ok(g) => g,
         // (Held by this, whoever panicked with it: not to be asked for again.)
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner())),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            #[cfg(feature = "diagnostics")]
+            let (at, began) = (std::panic::Location::caller(), std::time::Instant::now());
+            let g = waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner()));
+            #[cfg(feature = "diagnostics")]
+            guard_waited(at, began.elapsed().as_nanos() as u64);
+            g
+        }
     };
     settle(&mut g);
     g

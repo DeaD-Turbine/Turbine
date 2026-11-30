@@ -47,7 +47,41 @@ pub(crate) fn listed(n: u64) -> bool {
     });
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let after = n.wrapping_sub(first);
-    named || first != u64::MAX && ([2, 6, 30, 80].contains(&after) || also.contains(&after))
+    let hot = HOT.load(std::sync::atomic::Ordering::Relaxed);
+    named || (hot != 0 && n == hot) || first != u64::MAX && ([2, 6, 30, 80].contains(&after) || also.contains(&after))
+}
+
+/// The frame F9 asked for (0: none): the one after the next present.
+static HOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The same frame as [`op`] numbers it (by presents).
+static HOT_OPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Called at every present: F9, pressed with the title in front, makes the
+/// frame after the next one [`listed`] (saved, its draws traced and its
+/// targets dumped), as `VICTORY_CAPTURE_FRAMES` would.
+#[cfg(all(windows, feature = "diagnostics"))]
+pub(crate) fn hotkey() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F9};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    static DOWN: AtomicBool = AtomicBool::new(false);
+    // SAFETY: a plain query.
+    let down = unsafe { GetAsyncKeyState(i32::from(VK_F9)) } < 0;
+    if DOWN.swap(down, Ordering::Relaxed) || !down || folder().is_none() {
+        return;
+    }
+    let mut process = 0;
+    // SAFETY: plain queries; room for the answer.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+    if process != std::process::id() {
+        return;
+    }
+    let frame = crate::frame::current() + 2;
+    HOT.store(frame, Ordering::Relaxed);
+    // The operations are numbered by presents (`op`): the same frame there.
+    let ops = crate::queue::presented() + 2;
+    HOT_OPS.store(ops, Ordering::Relaxed);
+    tracing::info!(frame, ops, "F9: this frame is captured (VICTORY_CAPTURE)");
 }
 
 /// With a capture folder, for the frames [`listed`]: `what` is added to
@@ -60,7 +94,8 @@ pub(crate) fn listed(n: u64) -> bool {
 pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
     use std::io::Write;
     let frame = crate::queue::presented() + 1;
-    if !listed(frame) {
+    let hot = HOT_OPS.load(std::sync::atomic::Ordering::Relaxed);
+    if !listed(frame) && !(hot != 0 && frame == hot) {
         // Before the world: the last lines are kept, and written out when
         // it starts (`before-world-ops.txt`): what the title drew just
         // before (the title shows a title card there, whose text

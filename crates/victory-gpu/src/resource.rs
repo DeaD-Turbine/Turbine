@@ -1886,11 +1886,29 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
         // world makes in its first frame ([`targets_room_kept`]) counts as
         // used.
         Some([budget, used, ..]) => {
-            used.saturating_sub(crate::pool::texture_room()) + crate::shadow::card_room_kept() + targets_room_kept()
-                < room_line(budget)
+            let free = crate::pool::texture_room();
+            used.saturating_sub(free) + crate::shadow::card_room_kept() + targets_room_kept() < room_line(budget)
+                || (holes_on() && holes_take_it(budget, used, free))
         }
         None => filled < WITHOUT_BUDGET,
     }
+}
+
+/// Past the line, whether new textures still go into the free ranges of the texture blocks there are: the pool
+/// fills those before it makes a block, so the card's use does not grow. In a 49-minute run 1.1 GB of the blocks
+/// was free while textures waited in 92 % of the samples (2026-11-29, RTX 4060 Ti: faces, cars and clothes
+/// without their textures). Only while that much is free and the card has a block's room under its budget.
+#[cfg(any(windows, test))]
+fn holes_take_it(budget: u64, used: u64, free: u64) -> bool {
+    const BLOCK: u64 = 64 << 20;
+    free >= 256 << 20 && used + BLOCK < budget
+}
+
+/// [`holes_take_it`] (`VICTORY_TEXTURE_HOLES=0`: the line alone, as before).
+#[cfg(windows)]
+fn holes_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_HOLES").is_none_or(|v| v != "0"))
 }
 
 /// The bytes of the card's memory the texture queue leaves free for
@@ -2641,10 +2659,17 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64) {
     if copies.is_empty() {
         return;
     }
-    let (slots, kept, blocked) = crate::descriptor::evictable_slots(&raws, frame, cutoff);
+    let (slots, kept, blocked, cold) = crate::descriptor::evictable_slots(&raws, frame, cutoff);
     SLOT_STATE[3].store(raws.len() as u64, Relaxed);
     SLOT_STATE[2].store(blocked, Relaxed);
     SLOT_STATE[1].store(kept, Relaxed);
+    {
+        let cold: std::collections::HashSet<usize> = cold.into_iter().collect();
+        let bytes: u64 = copies.iter().filter(|c| cold.contains(&c.0)).map(|c| c.2).sum();
+        crate::sampled::COLD[0].store(blocked, Relaxed);
+        crate::sampled::COLD[1].store(cold.len() as u64, Relaxed);
+        crate::sampled::COLD[2].store(bytes, Relaxed);
+    }
     copies.retain(|&(at, ..)| slots.contains_key(&at));
     let (mut n, mut bytes) = (0u64, 0u64);
     for at in oldest_covering(copies, need) {
@@ -3880,6 +3905,16 @@ pub(crate) fn test_buffer(width: u64) -> This {
 
 #[cfg(test)]
 mod tests {
+    /// Free ranges take textures past the line only while there are enough of them and the card has room.
+    #[test]
+    fn holes_take_textures_only_with_room_on_the_card() {
+        const MIB: u64 = 1 << 20;
+        // The run that waited: 6,890 MB of 7,070 in use, 1,100 MB free in the blocks.
+        assert!(super::holes_take_it(7_070 * MIB, 6_890 * MIB, 1_100 * MIB));
+        assert!(!super::holes_take_it(7_070 * MIB, 6_890 * MIB, 200 * MIB), "few free ranges");
+        assert!(!super::holes_take_it(7_070 * MIB, 7_020 * MIB, 1_100 * MIB), "no block's room under the budget");
+    }
+
     use super::*;
     use crate::object::slot;
 

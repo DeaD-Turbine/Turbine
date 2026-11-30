@@ -88,6 +88,10 @@ impl Sums {
 }
 
 fn on() -> bool {
+    // (`VICTORY_AB` naming it: on and off while the title runs.)
+    if let Some(on) = crate::ab::pick("VICTORY_CARD_SPANS") {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_SPANS").is_some_and(|v| v == "1"))
 }

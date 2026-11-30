@@ -795,12 +795,19 @@ impl Host {
 
     fn take_steps(&self, written: &[(usize, usize)], runs: &[&HostList]) -> Result<Option<Taken>, &'static str> {
         let mut spent = crate::timeline::span("steps on the card: chosen");
+        let mut t = std::time::Instant::now();
+        let mut lap = |i: usize| {
+            let now = std::time::Instant::now();
+            PHASES[i].fetch_add((now - t).as_nanos() as u64, Ordering::Relaxed);
+            t = now;
+        };
         let (mut does, steps) = does_of(written, runs);
         let by_source = placed_reads() && read_behind_placed(&mut does, written) > 0;
         if by_source && placed_read_on_cpu(&does, written) {
             return Err(PLACED_READER);
         }
         let chosen = plan(&does, stage(), placed_order() || by_source, &mut None)?;
+        lap(0);
         if chosen.is_empty() {
             return Ok(None);
         }
@@ -891,6 +898,7 @@ impl Host {
                 to,
             });
         }
+        lap(1);
         spent.next("steps on the card: the list");
         let Some(own) = self.own_list() else {
             return Err("no host list or buffer for it");
@@ -944,21 +952,36 @@ impl Host {
         own.list.close();
         // SAFETY: a live buffer.
         let gpu = unsafe { own.between.GetGPUVirtualAddress() };
+        lap(2);
         spent.next("steps on the card: the slots");
         // (11,000 slots a frame in a street, two descriptors each: on
         // several threads, a slot always on the same one, in the steps'
         // order.)
-        let parts = if ops.len() < 256 { 1 } else { 8 };
+        let parts = if ops.len() < 256 || slots_here() { 1 } else { 8 };
+        let batched = slots_batched();
+        let sent = std::time::Instant::now();
+        let late = std::sync::atomic::AtomicU64::new(0);
         crate::land::each_under(parts, &|part| {
-            for op in &ops {
-                if let To::Slot(heap, index) = &op.to
-                    && *index as usize / 4 % parts == part
-                {
+            let began = std::time::Instant::now();
+            late.fetch_max((began - sent).as_nanos() as u64, Ordering::Relaxed);
+            let _worked = Worked(began);
+            let mine = ops.iter().filter_map(|op| match &op.to {
+                To::Slot(heap, index) if *index as usize / 4 % parts == part => Some((*heap, *index, gpu + op.at, op.len as u32)),
+                _ => None,
+            });
+            if batched {
+                crate::descriptor::constant_slots(&own.between, gpu, mine);
+            } else {
+                for (heap, index, at, len) in mine {
                     // (A heap that is gone: nothing can read the slot.)
-                    crate::descriptor::constant_slot(*heap, *index, &own.between, gpu + op.at, op.len as u32);
+                    crate::descriptor::constant_slot(heap, index, &own.between, at, len);
                 }
             }
         });
+        lap(3);
+        PHASES[5].fetch_add(1, Ordering::Relaxed);
+        PHASES[7].fetch_add(late.into_inner(), Ordering::Relaxed);
+        PHASES[4].fetch_add(ops.iter().filter(|op| matches!(op.to, To::Slot(..))).count() as u64, Ordering::Relaxed);
         let copies = ops.iter().filter(|op| matches!(op.to, To::Copy(..))).count();
         DONE[0].fetch_add((ops.len() - copies) as u64, Ordering::Relaxed);
         DONE[1].fetch_add(copies as u64, Ordering::Relaxed);
@@ -1020,8 +1043,57 @@ fn count_refusal(why: &'static str) {
     }
 }
 
+/// Whether the slots of a submission's steps are made a part at a time, the heaps' table read once a part
+/// (`VICTORY_SLOTS_BATCHED=0`: a slot at a time, the table read for each, as before). The same descriptors either
+/// way. 7,600 slots a frame took the submitting thread 3.6 ms (2026-11-29, RTX 4060 Ti, street).
+fn slots_batched() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_SLOTS_BATCHED") {
+        return on;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SLOTS_BATCHED").is_none_or(|v| v != "0"))
+}
+
+/// The slots on the submitting thread alone (`VICTORY_SLOTS_HERE=0`: on 8 parts, as before). On 8 parts the parts'
+/// work summed 13 ms a frame and the slots took the submitting thread 2.7 ms; here 1.5 (2026-11-29, street).
+fn slots_here() -> bool {
+    crate::toggled!("VICTORY_SLOTS_HERE")
+}
+
+/// [`Host::take_steps`] per phase (ns): choosing (`does_of`, `plan`), what holds the bytes, the list, the slots; and the
+/// slots made.
+/// Then the slots' calls, the parts' work summed, and the latest start of a part after the call (ns, summed).
+static PHASES: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+
+/// A part of the slots' work, timed into [`PHASES`] when it ends.
+struct Worked(std::time::Instant);
+impl Drop for Worked {
+    fn drop(&mut self) {
+        PHASES[6].fetch_add(self.0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+}
+
 /// For the frame-rate line.
 pub(super) fn log(frames: f64) {
+    {
+        let p: [u64; 8] = std::array::from_fn(|i| PHASES[i].swap(0, Ordering::Relaxed));
+        let ms = |ns: u64| ns as f64 / 1e6 / frames;
+        tracing::info!(
+            "steps on the card, the submitting thread per frame: {:.2} ms choosing them, {:.2} finding what holds their bytes,              {:.2} the list, {:.2} the slots ({:.0} slots)",
+            ms(p[0]),
+            ms(p[1]),
+            ms(p[2]),
+            ms(p[3]),
+            p[4] as f64 / frames
+        );
+        tracing::info!(
+            "the slots per frame: {:.1} calls, {:.2} ms of the parts' work summed, {:.2} ms summed of the last part's start after each call",
+            p[5] as f64 / frames,
+            ms(p[6]),
+            ms(p[7])
+        );
+    }
     if stage() == 0 {
         return;
     }

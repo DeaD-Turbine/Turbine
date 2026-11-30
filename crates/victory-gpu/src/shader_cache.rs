@@ -99,6 +99,14 @@ fn build() -> [u8; 32] {
             bytes.extend_from_slice(b"VICTORY_EARLY_DEPTH=1");
             bytes.push(0);
         }
+        // So is whether texture reads mark their slots
+        // (`VICTORY_SAMPLED_MARKS=1`): a translation cached without the
+        // marks served with them on would show slot eviction textures that
+        // shaders read as never read, and it would take them for good.
+        if victory_shader::emit::sampled_marks_on() {
+            bytes.extend_from_slice(b"VICTORY_SAMPLED_MARKS=1");
+            bytes.push(0);
+        }
         // And which clean-up passes ran over the translated code.
         bytes.extend_from_slice(&victory_shader::emit::shader_opt().to_le_bytes());
         bytes

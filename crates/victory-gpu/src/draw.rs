@@ -540,6 +540,10 @@ pub(crate) struct State {
     host_roots: [usize; 2],
     host_heaps: [usize; 2],
     host_heaps_set: bool,
+    /// The host heaps (view, sampler) the list has while `host_heaps_set`:
+    /// another title heap that comes to the same host heaps leaves the list
+    /// as it is ([`same_host_heaps`]).
+    host_heap_objs: [usize; 2],
     /// Tables made afresh in this list: (table, slot count, contents) → first
     /// dynamic slot.
     fresh_tables: std::collections::HashMap<(u64, u32, u64), FreshTable, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
@@ -1114,6 +1118,37 @@ fn dropped(pipeline: usize) {
 
 /// Dispatches run on the host so far.
 static DISPATCHED: AtomicU64 = AtomicU64::new(0);
+
+/// Dispatches dropped by `VICTORY_BVH_INPUT_SKIP`.
+static BVH_INPUT_SKIPPED: AtomicU64 = AtomicU64::new(0);
+
+/// At a present: every 256th, how many dispatches a frame
+/// `VICTORY_BVH_INPUT_SKIP` dropped since, if any.
+pub(crate) fn bvh_input_report() {
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    if !(FRAMES.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(256) {
+        return;
+    }
+    let now = BVH_INPUT_SKIPPED.load(Ordering::Relaxed);
+    let n = now - LAST.swap(now, Ordering::Relaxed);
+    if n > 0 {
+        tracing::info!(
+            target: "victory_gpu::host",
+            "VICTORY_BVH_INPUT_SKIP: {:.1} dispatches a frame of the ray-tracing builder's input programs dropped (the builder is off), {now} since the start",
+            n as f64 / 256.0
+        );
+    }
+}
+
+/// Whether a change of title heaps that leaves the host heaps as they are
+/// skips `SetDescriptorHeaps` and the root signature's reset (on by
+/// default; `VICTORY_SAME_HOST_HEAPS=0`: set again on every change, as
+/// before). From ScarlettPort.
+fn same_host_heaps() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_SAME_HOST_HEAPS").map_or(true, |v| v.trim() != "0"))
+}
 
 pub(crate) fn dispatched() -> u64 {
     DISPATCHED.load(Ordering::Relaxed)
@@ -1926,22 +1961,34 @@ impl State {
             if sampler_heap.is_none() {
                 sampler_heap = crate::host::host().and_then(|h| h.fallback_sampler_heap().cloned());
             }
-            let mut heaps: Vec<Option<ID3D12DescriptorHeap>> = Vec::with_capacity(2);
-            if let Some(h) = view_heap {
-                list.keep(&h);
-                heaps.push(Some(h));
-            }
-            if let Some(h) = sampler_heap {
-                list.keep(&h);
-                heaps.push(Some(h));
-            }
-            if !heaps.is_empty() {
-                // SAFETY: an open list and shader-visible heaps.
-                unsafe { l.SetDescriptorHeaps(&heaps) };
+            let objs = [
+                view_heap.as_ref().map_or(0, |h| h.as_raw() as usize),
+                sampler_heap.as_ref().map_or(0, |h| h.as_raw() as usize),
+            ];
+            // Title heaps that come to the host heaps the list already has
+            // (a title heap without a host one, the fallbacks): setting them
+            // again would only clear the root signature and its bindings,
+            // which every draw sets again (from ScarlettPort,
+            // `VICTORY_SAME_HOST_HEAPS=0` sets them on every change).
+            if !(self.host_heaps_set && same_host_heaps() && objs == self.host_heap_objs) {
+                let mut heaps: Vec<Option<ID3D12DescriptorHeap>> = Vec::with_capacity(2);
+                if let Some(h) = view_heap {
+                    list.keep(&h);
+                    heaps.push(Some(h));
+                }
+                if let Some(h) = sampler_heap {
+                    list.keep(&h);
+                    heaps.push(Some(h));
+                }
+                if !heaps.is_empty() {
+                    // SAFETY: an open list and shader-visible heaps.
+                    unsafe { l.SetDescriptorHeaps(&heaps) };
+                }
+                self.host_heap_objs = objs;
+                self.host_roots = [0; 2];
             }
             self.host_heaps = self.heaps;
             self.host_heaps_set = true;
-            self.host_roots = [0; 2];
         }
         // The depth target a draw only tests, for the views of it that the
         // draw's shaders read (`readable`).
@@ -2158,6 +2205,21 @@ impl State {
                                 l.SetComputeRootUnorderedAccessView(param, m.faults);
                             } else {
                                 l.SetGraphicsRootUnorderedAccessView(param, m.faults);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if slot == victory_shader::emit::SLOT_SAMPLED {
+                    // Ours: where shaders mark the texture slots they read.
+                    if let Some(gpu) = crate::sampled::gpu() {
+                        // SAFETY: an open list; the buffer lives as long as
+                        // the process.
+                        unsafe {
+                            if compute {
+                                l.SetComputeRootUnorderedAccessView(param, gpu);
+                            } else {
+                                l.SetGraphicsRootUnorderedAccessView(param, gpu);
                             }
                         }
                     }
@@ -3740,6 +3802,12 @@ impl State {
                 crate::pipeline::note_why("a stage of the ray-tracing structure builder, which is off".to_owned());
                 self.list_dropped_roots([x, y, z]);
             }
+            return;
+        }
+        // Before its host pipeline is asked for: a dropped one need not be
+        // made (or waited for) at all.
+        if crate::pipeline::bvh_input_skipped(self.pipeline as This) {
+            BVH_INPUT_SKIPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {

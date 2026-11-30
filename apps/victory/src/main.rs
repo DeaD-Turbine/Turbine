@@ -526,6 +526,11 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
+            // The launcher's MFG UNLOCKER: the mod, before the layer makes its device or loads Streamline.
+            #[cfg(windows)]
+            if execute {
+                play::load_mfg();
+            }
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]

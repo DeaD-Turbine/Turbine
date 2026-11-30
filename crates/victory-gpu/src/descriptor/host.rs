@@ -173,6 +173,10 @@ pub(crate) struct HostHeap {
     /// waited for most (5.6 % of their time, profile waits-1: each descriptor
     /// made for a draw takes it, and lets go of what the slot held under it).
     kept: Box<[Mutex<Option<ID3D12Resource>>]>,
+    /// What each slot of `kept` holds, as its pointer (0: nothing), written under that slot's lock: a slot given
+    /// the same again is told so by a plain load. A lock taken right after a descriptor is written waits for the
+    /// heap's write-combined memory to take it (`slot_cost`).
+    kept_raw: Box<[std::sync::atomic::AtomicUsize]>,
     /// Where the search for free dynamic slots starts, and which are taken
     /// (by lists not yet reset).
     next: Mutex<(u32, Vec<bool>)>,
@@ -1965,17 +1969,19 @@ pub(crate) const DYNAMIC: u32 = 1 << 18;
 /// play-1125-0127: 27,000 to 35,000 tables a frame, up to 3,285 of them
 /// refused, with 2,639 indirect draws and dispatches).
 fn dynamic_slots(count: u32, null: u32) -> u32 {
-    static MOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let most = *MOST.get_or_init(|| {
-        std::env::var("VICTORY_DYNAMIC_SLOTS")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(DYNAMIC << 2)
-    });
-    if null < PORTABLE_VIEWS {
-        return DYNAMIC;
+    static ASKED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| std::env::var("VICTORY_DYNAMIC_SLOTS").ok().and_then(|v| v.trim().parse().ok()));
+    capped_dynamic_slots(count, null, asked)
+}
+
+/// [`dynamic_slots`] with `VICTORY_DYNAMIC_SLOTS` as `asked`. On a capped host
+/// heap (NVIDIA) the slots come out of the title's, so only an explicit ask
+/// takes more than [`DYNAMIC`], and at most half the heap.
+fn capped_dynamic_slots(count: u32, null: u32, asked: Option<u32>) -> u32 {
+    if null < count || null < PORTABLE_VIEWS {
+        return asked.map_or(DYNAMIC, |a| a.clamp(DYNAMIC, (null / 2).max(DYNAMIC)));
     }
-    null.saturating_sub(count).min(most).max(DYNAMIC)
+    null.saturating_sub(count).min(asked.unwrap_or(DYNAMIC << 2)).max(DYNAMIC)
 }
 
 impl HostHeap {
@@ -2089,6 +2095,7 @@ impl HostHeap {
             waiting: Mutex::default(),
             away: Mutex::default(),
             kept: (0..count + extra).map(|_| Mutex::new(None)).collect(),
+            kept_raw: (0..count + extra).map(|_| std::sync::atomic::AtomicUsize::new(0)).collect(),
             next: Mutex::new((0, vec![false; extra as usize])),
             free: std::sync::atomic::AtomicU32::new(extra),
             too_long: std::sync::atomic::AtomicU32::new(u32::MAX),
@@ -3142,7 +3149,7 @@ impl HostHeap {
         raws: &std::collections::HashSet<usize>,
         frame: u64,
         cutoff: u64,
-    ) -> Vec<(u32, usize, bool, bool)> {
+    ) -> Vec<(u32, usize, bool, bool, bool)> {
         self.kept
             .iter()
             .enumerate()
@@ -3154,11 +3161,23 @@ impl HostHeap {
                 };
                 raws.contains(&raw).then(|| {
                     let i = i as u32;
-                    let ok = i < self.count && !self.sampler && self.tabled_lately(i, frame);
-                    (i, raw, ok, seen_since(self.tabled_stamp(i), cutoff, frame))
+                    let title = i < self.count && !self.sampler;
+                    let ok = title && self.tabled_lately(i, frame);
+                    // The fifth: a title slot shaders pick by index (no
+                    // table showed it lately).
+                    (i, raw, ok, seen_since(self.tabled_stamp(i), cutoff, frame), title && !ok)
                 })
             })
             .collect()
+    }
+
+    /// Title slot `index`, picked by index, was put back to null by slot
+    /// eviction and a shader has read it since (`crate::sampled`): it is
+    /// queued as a title write now is, so that the pass over textures
+    /// picked by index makes its texture and the slot again.
+    pub(crate) fn texture_slot_sampled_again(&self, index: u32) {
+        let frame = crate::frame::current();
+        self.queue(super::queue_site::WRITE).written(index, frame, 0, false);
     }
 
     /// Title slot `index` goes back to null at once, its host copy about to
@@ -3576,7 +3595,7 @@ impl HostHeap {
                 self.clear_twin(index);
             }
             self.write_stride(index, made.stride_word);
-            self.keep(index, made.kept.clone());
+            self.keep_ref(index, made.kept.as_ref());
             Some(made.listed)
         })
     }
@@ -3635,17 +3654,38 @@ impl HostHeap {
 
     /// Slot `index` now views `resource` (or nothing of the host's).
     fn keep(&self, index: u32, resource: Option<ID3D12Resource>) {
-        let Some(slot) = self.kept.get(index as usize) else {
+        let raw = resource.as_ref().map_or(0, |r| windows::core::Interface::as_raw(r) as usize);
+        self.hold(index, raw, || resource);
+    }
+
+    /// [`HostHeap::keep`] of a resource the caller holds: counted again only when the slot shows another
+    /// (the card's steps make thousands a frame of one buffer, on 8 threads that each touched its count).
+    fn keep_ref(&self, index: u32, resource: Option<&ID3D12Resource>) {
+        if !keep_same() {
+            return self.keep(index, resource.cloned());
+        }
+        let raw = resource.map_or(0, |r| windows::core::Interface::as_raw(r) as usize);
+        self.hold(index, raw, || resource.cloned());
+    }
+
+    /// [`HostHeap::keep`] of what `take` gives, `raw` its pointer (0: nothing).
+    fn hold(&self, index: u32, raw: usize, take: impl FnOnce() -> Option<ID3D12Resource>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (Some(slot), Some(shown)) = (self.kept.get(index as usize), self.kept_raw.get(index as usize)) else {
             return;
         };
+        // The same again: nothing to retire, and no lock. (While the slot holds it, no other resource can be at
+        // that address.)
+        if kept_fast() && shown.load(Relaxed) == raw {
+            return;
+        }
         let old = {
-            use windows::core::Interface;
             let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
-            // The same again: nothing to retire.
-            if slot.as_ref().map(Interface::as_raw) == resource.as_ref().map(Interface::as_raw) {
+            if slot.as_ref().map_or(0, |r| windows::core::Interface::as_raw(r) as usize) == raw {
                 return;
             }
-            std::mem::replace(&mut *slot, resource)
+            shown.store(raw, Relaxed);
+            std::mem::replace(&mut *slot, take())
         };
         // A running submission may still read the old resource through
         // this slot.
@@ -3691,7 +3731,7 @@ impl HostHeap {
         // (Bound by its handle, not read by index.)
         self.clear_twin(index);
         self.write_stride(index, 1);
-        self.keep(index, Some(buffer.clone()));
+        self.keep_ref(index, Some(buffer));
     }
 
     /// Makes slot `index` (a dynamic one) a raw buffer view that reads
@@ -3739,7 +3779,7 @@ impl HostHeap {
         self.put(index);
         self.clear_twin(index);
         self.write_stride(index, 1);
-        self.keep(index, Some(buffer.clone()));
+        self.keep_ref(index, Some(buffer));
     }
 
     /// Makes slot `index` (a dynamic one) a raw unordered access view of
@@ -3791,8 +3831,32 @@ impl HostHeap {
     /// lost the device to a page fault in the memory of three freed ones.
     /// `VICTORY_SLOT_HOLDS=0`: only the list holds it, as before.
     pub(crate) fn constant_at(&self, index: u32, buffer: &ID3D12Resource, gpu: u64, size: u32) {
-        static HOLDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let holds = *HOLDS.get_or_init(|| std::env::var_os("VICTORY_SLOT_HOLDS").is_none_or(|v| v != "0"));
+        self.constant_at_base(index, buffer, None, gpu, size);
+    }
+
+    /// [`HostHeap::constant_at`], with `buffer`'s address on the card when the caller has it.
+    pub(crate) fn constant_at_base(&self, index: u32, buffer: &ID3D12Resource, base: Option<u64>, gpu: u64, size: u32) {
+        self.constant_view(index, buffer, base, gpu, size);
+        // After the descriptor: what it showed is let go when nothing shows
+        // it any more.
+        self.keep_ref(index, slot_holds().then_some(buffer));
+    }
+
+    /// [`HostHeap::constant_at_base`] for each of `slots` (slot, address, bytes) of `buffer` at `base`: every
+    /// descriptor first, then what each holds. The heap's memory is write-combined, and a lock taken between two
+    /// writes to it waits for the first to land (10,000 slots: 2.1 ms on one thread interleaved, 0.18 apart).
+    pub(crate) fn constants_at(&self, buffer: &ID3D12Resource, base: u64, slots: impl Iterator<Item = (u32, u64, u32)> + Clone) {
+        for (index, gpu, size) in slots.clone() {
+            self.constant_view(index, buffer, Some(base), gpu, size);
+        }
+        let holds = slot_holds().then_some(buffer);
+        for (index, ..) in slots {
+            self.keep_ref(index, holds);
+        }
+    }
+
+    /// [`HostHeap::constant_at_base`] but what the slot holds.
+    fn constant_view(&self, index: u32, buffer: &ID3D12Resource, base: Option<u64>, gpu: u64, size: u32) {
         let Some(host) = host() else { return };
         let desc = D3D12_CONSTANT_BUFFER_VIEW_DESC {
             BufferLocation: gpu,
@@ -3808,7 +3872,7 @@ impl HostHeap {
         let twin = self.twin(index).filter(|_| desc.SizeInBytes > 0);
         if let Some(twin) = twin {
             // SAFETY: a live buffer that holds the range.
-            let first = (gpu - unsafe { buffer.GetGPUVirtualAddress() }) / 4;
+            let first = (gpu - base.unwrap_or_else(|| unsafe { buffer.GetGPUVirtualAddress() })) / 4;
             let raw = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT_R32_TYPELESS,
                 ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
@@ -3827,9 +3891,6 @@ impl HostHeap {
         }
         self.twin_made(index, twin.is_some());
         self.write_stride(index, 0);
-        // After the descriptor: what it showed is let go when nothing shows
-        // it any more.
-        self.keep(index, holds.then(|| buffer.clone()));
     }
 
     /// Where a descriptor for slot `index` is made, then [`HostHeap::put`]:
@@ -5182,6 +5243,36 @@ pub(crate) static KEPT_VIEWS: std::sync::atomic::AtomicU64 = std::sync::atomic::
 /// Whether a slot written with another view of the placed texture it
 /// shows keeps showing the old one until the new is made;
 /// `VICTORY_KEEP_VIEWS=0` makes it null at once, as before.
+fn slot_holds() -> bool {
+    static HOLDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HOLDS.get_or_init(|| std::env::var_os("VICTORY_SLOT_HOLDS").is_none_or(|v| v != "0"))
+}
+
+/// [`HostHeap::hold`] by its plain load (`VICTORY_KEPT_FAST=0`: under the slot's lock always, as before).
+fn kept_fast() -> bool {
+    #[cfg(feature = "diagnostics")]
+    {
+        static BIT: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        if let Some(bit) = *BIT.get_or_init(|| crate::ab::bit("VICTORY_KEPT_FAST")) {
+            return crate::ab::on(bit);
+        }
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_KEPT_FAST").is_none_or(|v| v != "0"))
+}
+
+fn keep_same() -> bool {
+    #[cfg(feature = "diagnostics")]
+    {
+        static BIT: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        if let Some(bit) = *BIT.get_or_init(|| crate::ab::bit("VICTORY_KEEP_SAME")) {
+            return crate::ab::on(bit);
+        }
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_KEEP_SAME").is_none_or(|v| v != "0"))
+}
+
 fn keep_views() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_KEEP_VIEWS").is_none_or(|v| v != "0"))
@@ -5688,7 +5779,7 @@ mod tests {
     }
 
     /// The table of the first review, plus the counterexample it found: 100
-    /// bytes of buffer, an offset of 112 — the clamp this replaced viewed bytes
+    /// bytes of buffer, an offset of 112 â€” the clamp this replaced viewed bytes
     /// 96 to 99, which the request had asked nothing about.
     #[test]
     fn the_range_stays_inside_the_buffer() {
@@ -6018,6 +6109,63 @@ mod tests {
         assert_eq!(constant_bytes(480), 512);
         assert_eq!(constant_bytes(64 << 10), 64 << 10);
         assert_eq!(constant_bytes(u32::MAX), 64 << 10);
+    }
+
+    /// What a slot holds follows each keep, by the lock-free look and by the lock: the same again, another, nothing.
+    #[test]
+    fn a_slot_holds_what_it_was_last_given() {
+        let Some(host) = host() else { return };
+        let Some(heap) = HostHeap::new(false, 4) else { return };
+        let ((a, _), (b, _)) = (host.upload_buffer(1 << 16).expect("a"), host.upload_buffer(1 << 16).expect("b"));
+        let raw = |r: &ID3D12Resource| windows::core::Interface::as_raw(r) as usize;
+        let holds = |i: u32| heap.kept_in(i).map(|r| raw(&r));
+        for _ in 0..2 {
+            heap.keep_ref(1, Some(&a));
+            assert_eq!(holds(1), Some(raw(&a)));
+        }
+        heap.keep(1, Some(b.clone()));
+        assert_eq!(holds(1), Some(raw(&b)));
+        heap.keep_ref(1, Some(&a));
+        assert_eq!(holds(1), Some(raw(&a)));
+        heap.keep_ref(1, None);
+        assert_eq!(holds(1), None);
+        assert_eq!(heap.kept_raw[1].load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(holds(2), None, "another slot is left alone");
+    }
+
+    /// A constant slot's time on the real device, 8 parts as the card's steps make them
+    /// (`cargo test --release -p victory-gpu --lib slot_cost -- --ignored --nocapture`). Measured
+    /// 2026-11-29, RTX 4060 Ti, 10,000 slots: one by one 0.54 ms, `constants_at` 0.11 ms.
+    #[test]
+    #[ignore]
+    fn slot_cost() {
+        let Some(host) = host() else { return };
+        const N: u32 = 10_000;
+        let Some(heap) = HostHeap::new(false, N) else { return };
+        let (buffer, _) = host.upload_buffer(16 << 20).expect("an upload buffer");
+        // SAFETY: a live buffer.
+        let base = unsafe { buffer.GetGPUVirtualAddress() };
+        let gpu = |i: u32| base + i as u64 * 256;
+        let time = |f: &(dyn Fn(usize) + Sync)| {
+            let mut best = f64::MAX;
+            for _ in 0..15 {
+                let t = std::time::Instant::now();
+                crate::land::each_under(8, f);
+                best = best.min(t.elapsed().as_secs_f64() * 1e3);
+            }
+            best
+        };
+        let mine = |part: usize| (0..N).filter(move |i| *i as usize / 4 % 8 == part);
+        let one_by_one = time(&|part| mine(part).for_each(|i| heap.constant_at_base(i, &buffer, Some(base), gpu(i), 256)));
+        let together = time(&|part| heap.constants_at(&buffer, base, mine(part).map(|i| (i, gpu(i), 256))));
+        println!("{N} slots: one by one {one_by_one:.2} ms, constants_at {together:.2} ms");
+        // As in the game: a heap of a million and more, the slots spread over it.
+        let Some(big) = HostHeap::new(false, 1_245_184) else { return };
+        let spread = |i: u32| (i.wrapping_mul(2_654_435_761) >> 12) % 1_000_000;
+        let one_by_one = time(&|part| mine(part).for_each(|i| big.constant_at_base(spread(i), &buffer, Some(base), gpu(i), 256)));
+        let together = time(&|part| big.constants_at(&buffer, base, mine(part).map(|i| (spread(i), gpu(i), 256))));
+        let in_order = time(&|part| big.constants_at(&buffer, base, mine(part).map(|i| (900_000 + i, gpu(i), 256))));
+        println!("{N} slots of a heap of {}: spread one by one {one_by_one:.2} ms, constants_at {together:.2} ms, in order {in_order:.2} ms", big.kept.len());
     }
 
     /// A null 3D UAV made on the real device leaves it alive.
@@ -7103,5 +7251,21 @@ mod bake_flip_tests {
         assert_eq!(cb1(), None);
         drop(cb2);
         assert!(take_pending_list_flip(id2).is_none(), "dropping uncalled closure cleans up entry");
+    }
+}
+
+#[cfg(test)]
+mod dynamic_slots_tests {
+    use super::{DYNAMIC, capped_dynamic_slots};
+
+    #[test]
+    fn capped_heap_takes_an_explicit_ask_up_to_half() {
+        let (count, null) = (1_245_184, 999_999);
+        assert_eq!(capped_dynamic_slots(count, null, None), DYNAMIC);
+        assert_eq!(capped_dynamic_slots(count, null, Some(393_216)), 393_216);
+        assert_eq!(capped_dynamic_slots(count, null, Some(900_000)), null / 2);
+        assert_eq!(capped_dynamic_slots(count, null, Some(1)), DYNAMIC);
+        // An uncapped heap keeps its room-based count.
+        assert_eq!(capped_dynamic_slots(count, (1 << 21) - 1, None), (1 << 21) - 1 - count);
     }
 }

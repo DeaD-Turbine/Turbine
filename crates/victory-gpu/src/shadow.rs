@@ -1738,11 +1738,16 @@ fn workers() -> &'static Workers {
 /// Runs `jobs` on the kept threads and on this one, and returns when all
 /// of them are done. The jobs copy and compare memory; they do not panic.
 fn wide(jobs: Vec<Job>) {
+    wide_timed(jobs);
+}
+
+/// [`wide`]; the microseconds this thread waited for the others after its own share.
+fn wide_timed(jobs: Vec<Job>) -> u64 {
     if jobs.len() < 2 {
         for job in jobs {
             job();
         }
-        return;
+        return 0;
     }
     let workers = workers();
     let _wide = crate::timeline::span("work spread over threads");
@@ -1783,11 +1788,13 @@ fn wide(jobs: Vec<Job>) {
             None => break,
         }
     }
+    let waiting = std::time::Instant::now();
     spin(|| left.0.try_lock().is_ok_and(|n| *n == 0));
     let mut n = left.0.lock().unwrap_or_else(|e| e.into_inner());
     while *n > 0 {
         n = left.1.wait(n).unwrap_or_else(|e| e.into_inner());
     }
+    waiting.elapsed().as_micros() as u64
 }
 
 /// [`wide`], for the host's own work on host copies (a submission's
@@ -1799,25 +1806,139 @@ pub(crate) fn wide_run(jobs: Vec<Box<dyn FnOnce() + Send>>) {
 /// Calls `work` with every number under `n`, on the kept threads and on
 /// this one, the next number to whichever is free: for thousands of small
 /// pieces of work, where a job each ([`wide`]) is mostly the jobs' queue.
+#[track_caller]
 pub(crate) fn wide_each(n: usize, work: impl Fn(usize) + Send + Sync + 'static) {
+    let helper = std::thread::current().name().is_some_and(|n| n.starts_with("victory-wide"));
+    // 100000 + line: called from a helper, inside another call's piece.
+    let site = std::panic::Location::caller().line() + if helper { 100000 } else { 0 };
+    let began = std::time::Instant::now();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // The longest single piece of this call, in microseconds.
+    let longest = Arc::new(AtomicU64::new(0));
     let work = Arc::new(work);
     let threads = (wide_threads() + 1).min(n);
     let jobs = (0..threads)
         .map(|_| {
-            let (next, work) = (next.clone(), work.clone());
+            let (next, work, longest) = (next.clone(), work.clone(), longest.clone());
             Box::new(move || {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     if i >= n {
                         break;
                     }
+                    let t = std::time::Instant::now();
                     work(i);
+                    longest.fetch_max(t.elapsed().as_micros() as u64, Ordering::Relaxed);
                 }
             }) as Job
         })
         .collect();
-    wide(jobs);
+    let tail = wide_timed(jobs);
+    let all = began.elapsed().as_micros() as u64;
+    let mut stats = WIDE_EACH.lock().unwrap_or_else(|e| e.into_inner());
+    let e = stats.entry(site).or_default();
+    e[0] += 1;
+    e[1] += n as u64;
+    e[2] += all;
+    e[3] += tail;
+    e[4] += longest.load(Ordering::Relaxed);
+    e[5] += u64::from(tail > 1000);
+}
+
+/// Per caller of [`wide_each`] (its line): calls, pieces, microseconds in all, microseconds the
+/// calling thread waited after its own share, the sum of each call's longest piece, calls whose
+/// wait passed 1 ms. Taken by [`wide_line`].
+static WIDE_EACH: Mutex<std::collections::BTreeMap<u32, [u64; 6]>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// For the frame-rate line: what [`wide_each`] cost the threads that called it, per frame.
+const BIG_RANGE: usize = 16 << 20;
+/// Refreshes of ranges of 16 MB or more: count, µs asking the write watch,
+/// µs asking the guards, µs in copy_stale, bytes copied, pages written.
+static BIG: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+/// Ranges refreshed in parts ([`Shadow::update_split`]), and of them those
+/// left without the note that they are held whole.
+static SPLIT_RANGES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// `VICTORY_PAGE_PARTS_STATS=1`: report the bytes a 64 KiB-page re-copy
+/// would have taken, the 4 KiB-part bytes it actually takes, and the time of
+/// that actual copy.  This is deliberately opt-in: it is a comparison aid for
+/// `VICTORY_PAGE_PARTS`, not part of the refresh fast path.
+fn page_parts_stats() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PAGE_PARTS_STATS").is_some_and(|v| v == "1"))
+}
+
+/// Since the last frame line: re-copy operations, whole-page bytes before
+/// parts, bytes after parts, and microseconds spent copying the latter.
+static PAGE_PARTS_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// For tests: the ranges refreshed in parts so far (not taken).
+#[cfg(test)]
+pub(crate) fn ranges_split() -> u64 {
+    SPLIT_RANGES[0].load(Ordering::Relaxed)
+}
+
+/// `VICTORY_RANGE_SPLIT_MB=<n>` (4; 0: off, a range to one thread as
+/// before): a refresh of a range of twice this or more is done in parts of
+/// this size on the kept threads ([`Shadow::update_split`]). Read once.
+fn split_bytes() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let mb = std::env::var("VICTORY_RANGE_SPLIT_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(4)
+            .min(256);
+        tracing::info!(mb, "long ranges of host copies refreshed in parts of this many MB on several threads (VICTORY_RANGE_SPLIT_MB; 0: off)");
+        // Whole pages to a part.
+        (mb << 20) / PAGE * PAGE
+    })
+}
+
+pub(crate) fn wide_line(frames: f64) {
+    if page_parts_stats() {
+        let s: Vec<u64> = PAGE_PARTS_STATS.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
+        tracing::info!(
+            "page-part recopy per frame (VICTORY_PAGE_PARTS={}): {:.1} operations, {:.2} MB before (64 KiB pages), {:.2} MB after (4 KiB parts), {:.2} ms copying after (VICTORY_PAGE_PARTS_STATS=1)",
+            if crate::watch::page_parts() { 1 } else { 0 },
+            s[0] as f64 / frames,
+            s[1] as f64 / 1048576.0 / frames,
+            s[2] as f64 / 1048576.0 / frames,
+            s[3] as f64 / 1000.0 / frames,
+        );
+    }
+    {
+        let s = SPLIT_RANGES.each_ref().map(|a| a.swap(0, Ordering::Relaxed));
+        tracing::info!(
+            "ranges refreshed in parts per frame (VICTORY_RANGE_SPLIT_MB): {:.1}, {:.1} of them left without the note that they are held whole",
+            s[0] as f64 / frames,
+            s[1] as f64 / frames
+        );
+    }
+    {
+        let b: Vec<u64> = BIG.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
+        tracing::info!(
+            "refreshes of ranges of 16 MB or more per frame: {:.1}; {:.2} ms asking the write watch, {:.2} ms asking the guards, {:.2} ms finding and copying what changed ({:.2} MB copied, {:.0} written pages listed)",
+            b[0] as f64 / frames, b[1] as f64 / 1000.0 / frames, b[2] as f64 / 1000.0 / frames, b[3] as f64 / 1000.0 / frames,
+            b[4] as f64 / 1048576.0 / frames, b[5] as f64 / frames
+        );
+    }
+    let stats = std::mem::take(&mut *WIDE_EACH.lock().unwrap_or_else(|e| e.into_inner()));
+    for (site, [calls, pieces, all, tail, longest, long_waits]) in stats {
+        let ms = |us: u64| us as f64 / 1000.0 / frames;
+        tracing::info!(
+            "work spread over threads per frame, from host.rs/shadow.rs line {site}: {:.1} calls, {:.0} pieces, {:.2} ms \
+             in all, {:.2} ms of it waiting for the other threads after its own share ({:.1} of the calls more than 1 ms), \
+             the longest piece of each call {:.2} ms summed",
+            calls as f64 / frames,
+            pieces as f64 / frames,
+            ms(all),
+            ms(tail),
+            long_waits as f64 / frames,
+            ms(longest),
+        );
+    }
 }
 
 /// About this many bytes to a piece of work for [`wide`].
@@ -4220,12 +4341,138 @@ impl Shadow {
     /// [`Shadow::update`] of `[from, to)` (inside the buffer) where no
     /// shader writes.
     fn update_free(&self, from: usize, to: usize) -> usize {
+        if let Some(bytes) = self.update_split(from, to) {
+            return bytes;
+        }
+        self.update_part(from, to, true, to - from >= BIG_RANGE).0
+    }
+
+    /// [`Shadow::update_free`] of a long range in parts on several threads
+    /// (`VICTORY_RANGE_SPLIT_MB`, [`split_bytes`]); `None` to do it whole.
+    ///
+    /// A submission's refreshes go out to the kept threads one range to a
+    /// thread, and a range of some 40 MB (the big heaps' copies) stood alone
+    /// on one of them while the others waited: in the street, 17 flushes a
+    /// frame whose longest copy range summed 7.15 ms of the 21 ms the
+    /// flushes took (2026-11-28 23:19, RTX 4060 Ti, Ryzen 9 5900XT). Its
+    /// asking of the write watch and its walk over the pages are what one
+    /// thread did alone; the copying itself was already spread
+    /// ([`Shadow::take_all`]).
+    ///
+    /// The parts are refreshed as `update` refreshes the gaps between ranges
+    /// shaders write: each on its own, cut on whole pages but at the range's
+    /// two ends, so a page lies in one part only. Only their askings are
+    /// spread over the threads; the walks and copies follow on this thread,
+    /// one part after another ([`Shadow::copy_stale`], whose copying is
+    /// spread). A walk holds `copied`'s lock while its copying waits for the
+    /// kept threads, and a thread that waits takes any work of theirs: a
+    /// second part of this copy taken so would wait for that lock on the
+    /// thread that holds it (the first build of this hung its test). That
+    /// the range is held whole is noted after the last part
+    /// ([`Shadow::note_ranged`]), as of the oldest of the parts' askings: a
+    /// page written after that asking counts as written after the copy, so
+    /// nothing newer is ever counted as held. A part the write watch could
+    /// not answer for is copied whole and leaves no such note.
+    fn update_split(&self, from: usize, to: usize) -> Option<usize> {
+        let part = split_bytes();
+        if part == 0
+            || to - from < 2 * part
+            || !crate::watch::light()
+            || self.watched.load(Ordering::Relaxed) == NOT_WATCHED
+        {
+            return None;
+        }
+        let mut parts = Vec::with_capacity((to - from) / part + 1);
+        let mut at = from;
+        while at < to {
+            // Whole pages to a part (`part` is a whole number of pages).
+            let next = ((at / PAGE) * PAGE + part).min(to);
+            parts.push((at, next));
+            at = next;
+        }
+        let big = to - from >= BIG_RANGE;
+        type Answer = Option<(u64, Vec<(usize, u64)>)>;
+        // The askings, on the kept threads: no lock of this copy is held.
+        let answers: Arc<Vec<Mutex<Answer>>> = Arc::new((0..parts.len()).map(|_| Mutex::new(None)).collect());
+        let asking = std::time::Instant::now();
+        {
+            let (answers, parts) = (answers.clone(), parts.clone());
+            let this = std::ptr::from_ref(self) as usize;
+            wide_each(parts.len(), move |i| {
+                // SAFETY: `wide_each` returns when every part is asked about,
+                // before the borrow of `self` ends.
+                let this = unsafe { &*(this as *const Shadow) };
+                let (a, b) = parts[i];
+                let answer = crate::watch::writes(a, b, true);
+                if answer.is_some() {
+                    // (A range whose blocks rest after a write has no guard now.)
+                    let guarded = crate::watch::guarded(a, b) || this.watched.load(Ordering::Relaxed) == GUARDED;
+                    this.watched.store(if guarded { GUARDED } else { 1 }, Ordering::Relaxed);
+                }
+                *answers[i].lock().unwrap_or_else(|e| e.into_inner()) = answer;
+            });
+        }
+        let asked_us = asking.elapsed().as_micros() as u64;
+        // The walks and copies, here, one part after another.
+        let walking = std::time::Instant::now();
+        let (mut bytes, mut oldest, mut whole, mut pages) = (0usize, u64::MAX, true, 0u64);
+        for (i, &(a, b)) in parts.iter().enumerate() {
+            let answer = answers[i].lock().unwrap_or_else(|e| e.into_inner()).take();
+            match answer {
+                Some((now, written)) => {
+                    bytes += self.copy_stale(a, b, now, &written, false);
+                    self.refresh_check(a, b);
+                    oldest = oldest.min(now);
+                    pages += written.len() as u64;
+                }
+                None => {
+                    // Not write-watched: copied whole, as `update_part` does.
+                    self.watched.store(NOT_WATCHED, Ordering::Relaxed);
+                    self.copy(a, b);
+                    bytes += b - a;
+                    whole = false;
+                }
+            }
+        }
+        if big {
+            let walked_us = walking.elapsed().as_micros() as u64;
+            for (k, v) in [(0, 1), (1, asked_us), (3, walked_us), (4, bytes as u64), (5, pages)] {
+                BIG[k].fetch_add(v, Ordering::Relaxed);
+            }
+        }
+        SPLIT_RANGES[0].fetch_add(1, Ordering::Relaxed);
+        if whole {
+            // Under `copied`'s lock, as `copy_stale` notes it and
+            // `nothing_new` reads it.
+            let _copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+            self.note_ranged(from, to, oldest);
+        } else {
+            SPLIT_RANGES[1].fetch_add(1, Ordering::Relaxed);
+        }
+        Some(bytes)
+    }
+
+    /// `[from, to)` brought up to date: the bytes copied, and the asking
+    /// of the write watch it was copied as of (`None`: copied whole, the
+    /// memory not write-watched). `note`: that the range is held whole is
+    /// noted ([`Shadow::note_ranged`]); `big`: its times go to [`BIG`].
+    fn update_part(&self, from: usize, to: usize, note: bool, big: bool) -> (usize, Option<u64>) {
         if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
+            let t0 = std::time::Instant::now();
             if let Some((now, written)) = crate::watch::writes(from, to, true) {
+                let t1 = std::time::Instant::now();
                 // (A range whose blocks rest after a write has no guard now.)
                 let guarded = crate::watch::guarded(from, to) || self.watched.load(Ordering::Relaxed) == GUARDED;
                 self.watched.store(if guarded { GUARDED } else { 1 }, Ordering::Relaxed);
-                let copied = self.copy_stale(from, to, now, &written);
+                let t2 = std::time::Instant::now();
+                let copied = self.copy_stale(from, to, now, &written, note);
+                if big {
+                    let t3 = std::time::Instant::now();
+                    // (A part of a split range is not a refresh of its own.)
+                    for (k, v) in [u64::from(note), (t1 - t0).as_micros() as u64, (t2 - t1).as_micros() as u64, (t3 - t2).as_micros() as u64, copied as u64, written.len() as u64].into_iter().enumerate() {
+                        BIG[k].fetch_add(v, Ordering::Relaxed);
+                    }
+                }
                 self.refresh_check(from, to);
                 #[cfg(feature = "diagnostics")]
                 {
@@ -4233,7 +4480,7 @@ impl Shadow {
                     add(C::Checked, (to - from) as u64);
                     add(C::Unchanged, (to - from).saturating_sub(copied) as u64);
                 }
-                return copied;
+                return (copied, Some(now));
             }
             self.watched.store(NOT_WATCHED, Ordering::Relaxed);
         }
@@ -4244,7 +4491,7 @@ impl Shadow {
         self.copy(from, to);
         #[cfg(feature = "diagnostics")]
         crate::copystat::whole(from, to - from, started.elapsed().as_micros() as u64);
-        to - from
+        (to - from, None)
     }
 
     /// Diagnostic (`VICTORY_REFRESH_CHECK=1`; off by default): after a
@@ -4306,8 +4553,9 @@ impl Shadow {
 
     /// Copies the pages of `[from, to)` written after their last copy
     /// (`written`: last writes by page, in page order; `now`: this
-    /// asking), whole pages within the buffer.
-    fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)]) -> usize {
+    /// asking), whole pages within the buffer. `note`: that all of the range
+    /// is held as of `now` is noted ([`Shadow::note_ranged`]).
+    fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)], note: bool) -> usize {
         let base = self.start as usize / PAGE;
         let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
         let mut writes = written.iter().peekable();
@@ -4358,17 +4606,35 @@ impl Shadow {
         if let Some((first, known)) = run {
             runs.push(((first * PAGE).max(from), ((last + 1) * PAGE).min(to), known));
         }
-        let runs = by_parts(runs, &again_at, &crate::watch::parts_written(&again_at));
+        let parts = crate::watch::parts_written(&again_at);
+        let before = page_parts_stats().then(|| runs.iter().map(|&(a, b, _)| (b - a) as u64).sum::<u64>());
+        let runs = by_parts(runs, &again_at, &parts);
+        let after = page_parts_stats().then(|| runs.iter().map(|&(a, b, _)| (b - a) as u64).sum::<u64>());
+        let taking = page_parts_stats().then(std::time::Instant::now);
         let bytes = self.take_all(runs);
-        if crate::watch::light() {
-            // All of the range is in the copy as of this asking.
-            let mut ranged = self.ranged.lock().unwrap_or_else(|e| e.into_inner());
-            ranged[0] = (from, to, now);
-            if to - from >= ranged[1].1 - ranged[1].0 {
-                ranged[1] = (from, to, now);
-            }
+        if let (Some(before), Some(after), Some(taking)) = (before, after, taking) {
+            PAGE_PARTS_STATS[0].fetch_add(1, Ordering::Relaxed);
+            PAGE_PARTS_STATS[1].fetch_add(before, Ordering::Relaxed);
+            PAGE_PARTS_STATS[2].fetch_add(after, Ordering::Relaxed);
+            PAGE_PARTS_STATS[3].fetch_add(taking.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
+        if note {
+            self.note_ranged(from, to, now);
         }
         bytes
+    }
+
+    /// With the light refresh: all of `[from, to)` is in the copy as of the
+    /// asking `now`.
+    fn note_ranged(&self, from: usize, to: usize, now: u64) {
+        if !crate::watch::light() {
+            return;
+        }
+        let mut ranged = self.ranged.lock().unwrap_or_else(|e| e.into_inner());
+        ranged[0] = (from, to, now);
+        if to - from >= ranged[1].1 - ranged[1].0 {
+            ranged[1] = (from, to, now);
+        }
     }
 
     /// [`Shadow::take`] of `runs` (from, to, known), on several threads if
