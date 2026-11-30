@@ -859,6 +859,13 @@ fn vram_budget_cap() -> Option<u64> {
     })
 }
 
+/// Whether `texture` lies in a custom heap of the PC's memory (`crate::resource::spilling`).
+pub(crate) fn in_pc_memory(texture: &ID3D12Resource) -> bool {
+    let mut heap = D3D12_HEAP_PROPERTIES::default();
+    // SAFETY: a live resource; plain queries into our structures.
+    unsafe { texture.GetHeapProperties(Some(&mut heap), None) }.is_ok() && heap.Type == D3D12_HEAP_TYPE_CUSTOM
+}
+
 /// Whether our swap chain's Present runs on a thread of its own
 /// (`VICTORY_PRESENT_THREAD=1`; off unless set). With Reflex's low latency
 /// mode the driver holds the present until the card has caught up: 18-22 ms a
@@ -7629,7 +7636,9 @@ impl HostList {
             // A texture cut from a block may lie where another did: what the
             // card holds of that one is done with before the first upload
             // into this one.
-            if crate::pool::on() && *first_upload {
+            // (Not a texture of its own in the PC's memory, `crate::resource::spilling`: an aliasing barrier names a
+            // placed resource, and the device refused the prelude for one, E_INVALIDARG, 2026-11-30.)
+            if crate::pool::on() && *first_upload && !in_pc_memory(&copy.texture) {
                 aliasing.push(D3D12_RESOURCE_BARRIER {
                     Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
                     Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,

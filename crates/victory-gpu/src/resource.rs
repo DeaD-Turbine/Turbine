@@ -1897,11 +1897,13 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
 /// Past the line, whether new textures still go into the free ranges of the texture blocks there are: the pool
 /// fills those before it makes a block, so the card's use does not grow. In a 49-minute run 1.1 GB of the blocks
 /// was free while textures waited in 92 % of the samples (2026-11-29, RTX 4060 Ti: faces, cars and clothes
-/// without their textures). Only while that much is free and the card has a block's room under its budget.
+/// without their textures). Only while that much is free and the card has 512 MiB under its budget: the pool
+/// still makes a block when a texture fits no range, and with a block's room alone (64 MiB) a new area's render
+/// targets took the card to 7,095 MB of a 6,989 MB budget, grounds and beards black (2026-11-30, 58 minutes).
 #[cfg(any(windows, test))]
 fn holes_take_it(budget: u64, used: u64, free: u64) -> bool {
-    const BLOCK: u64 = 64 << 20;
-    free >= 256 << 20 && used + BLOCK < budget
+    const LEFT: u64 = 512 << 20;
+    free >= 256 << 20 && used + LEFT < budget
 }
 
 /// [`holes_take_it`] (`VICTORY_TEXTURE_HOLES=0`: the line alone, as before).
@@ -3055,14 +3057,28 @@ fn host_texture_as(
         }
         value
     });
-    let heap = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
+    // A texture the title fills, made while the card has no room ([`spilling`]): in the PC's memory the card reads.
+    let spill = SPILL.with(std::cell::Cell::get)
+        && !reserved
+        && fills(desc)
+        && d.sample_count <= 1
+        && clear_value.is_none()
+        && d.flags & (TARGET | UNORDERED) == 0;
+    let heap = if spill {
+        D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_CUSTOM,
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+            ..Default::default()
+        }
+    } else {
+        D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
     };
     // A texture the title fills, whose every subresource is uploaded before
     // anything reads it: cut from a block (what the piece held before shows
     // in no texel).
-    if fills(desc)
+    if !spill
+        && fills(desc)
         && d.sample_count <= 1
         && clear_value.is_none()
         && texture_layout(desc).is_some_and(|t| !t.planes[0].layout.desc.swizzle.xor())
@@ -3126,11 +3142,52 @@ fn host_texture_as(
         texture = None;
     }
     if let Some(t) = &texture {
+        if spill {
+            SPILLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         crate::host::name(t, || {
-            format!("texture {}x{} f{} flags {:#x}", d.width, d.height, d.format, d.flags)
+            format!("texture {}x{} f{} flags {:#x}{}", d.width, d.height, d.format, d.flags, if spill { " (in the PC's memory)" } else { "" })
         });
     }
     texture
+}
+
+thread_local! {
+    /// [`spilling`]: textures this thread makes now go to the PC's memory.
+    static SPILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Host textures made in the PC's memory since the start ([`spilling`]).
+pub(crate) static SPILLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Runs `f` with the textures the title fills that it makes going to the PC's memory the card reads (if `on`).
+///
+/// With the card at its line a new texture was not made at all: its slot waited, every four seconds again, for as
+/// long as the card stayed full, which was 92 % of a 33-minute run (2026-11-30, RTX 4060 Ti 8 GB: a bought beer
+/// pack without its texture for good, faces without their detail, while 11,000 of 12,800 textures on the card were
+/// read by no shader). PC ports stream a lower level or a slower copy rather than show nothing; a copy in the PC's
+/// memory is the whole texture, read across the bus.
+#[cfg(windows)]
+pub(crate) fn spilling<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let was = SPILL.with(|s| s.replace(on));
+    let out = f();
+    SPILL.with(|s| s.set(was));
+    out
+}
+
+/// Whether a texture that finds no room on the card goes to the PC's memory ([`spilling`]): while the PC's memory
+/// shared with the card is under seven tenths of its budget (`VICTORY_TEXTURE_SPILL=0`: it waits, as before).
+#[cfg(windows)]
+pub(crate) fn spill_now(memory: Option<[u64; 4]>) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SPILL").is_none_or(|v| v != "0"))
+        && memory.is_some_and(|[_, _, shared_budget, shared_used]| spill_room(shared_budget, shared_used))
+}
+
+/// [`spill_now`]'s line on the PC's memory shared with the card.
+#[cfg(any(windows, test))]
+fn spill_room(shared_budget: u64, shared_used: u64) -> bool {
+    u128::from(shared_used) * 10 < u128::from(shared_budget) * 7
 }
 
 /// The host copy of title texture `this` if it is made and was made
@@ -3905,14 +3962,25 @@ pub(crate) fn test_buffer(width: u64) -> This {
 
 #[cfg(test)]
 mod tests {
+    /// Textures go to the PC's memory only while it is under seven tenths of its budget.
+    #[test]
+    fn textures_spill_only_with_room_in_the_pcs_memory() {
+        const MIB: u64 = 1 << 20;
+        // The 33-minute run: 15,570 MB of budget, 5,300-6,800 MB in use.
+        assert!(super::spill_room(15_570 * MIB, 6_800 * MIB));
+        assert!(!super::spill_room(15_570 * MIB, 11_000 * MIB));
+        assert!(!super::spill_room(0, 0));
+    }
+
     /// Free ranges take textures past the line only while there are enough of them and the card has room.
     #[test]
     fn holes_take_textures_only_with_room_on_the_card() {
         const MIB: u64 = 1 << 20;
-        // The run that waited: 6,890 MB of 7,070 in use, 1,100 MB free in the blocks.
-        assert!(super::holes_take_it(7_070 * MIB, 6_890 * MIB, 1_100 * MIB));
+        // The run that waited: 6,890 MB of 7,070 in use, 1,100 MB free in the blocks; too close to the budget now.
+        assert!(!super::holes_take_it(7_070 * MIB, 6_890 * MIB, 1_100 * MIB));
         assert!(!super::holes_take_it(7_070 * MIB, 6_890 * MIB, 200 * MIB), "few free ranges");
-        assert!(!super::holes_take_it(7_070 * MIB, 7_020 * MIB, 1_100 * MIB), "no block's room under the budget");
+        assert!(!super::holes_take_it(7_070 * MIB, 6_600 * MIB, 1_100 * MIB), "under 512 MiB of room on the card");
+        assert!(super::holes_take_it(6_989 * MIB, 6_380 * MIB, 1_490 * MIB), "the long run before its new area");
     }
 
     use super::*;

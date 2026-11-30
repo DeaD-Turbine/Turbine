@@ -967,6 +967,82 @@ mod tests {
         assert_eq!(pool.blocks(), 0);
     }
 
+    /// On the real card: a block-compressed texture with mips in the PC's memory the card reads (a custom heap in
+    /// pool L0), which a texture can spill to when the card is full
+    /// (`cargo test --release -p victory-gpu --lib textures_in_pc_memory -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn textures_in_pc_memory() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        let Some(host) = crate::host::host() else { return };
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_CUSTOM,
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+            ..Default::default()
+        };
+        for format in [DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM] {
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: 1024,
+                Height: 1024,
+                DepthOrArraySize: 1,
+                MipLevels: 11,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                ..Default::default()
+            };
+            let mut made: Option<ID3D12Resource> = None;
+            // SAFETY: plain creation.
+            let result = unsafe {
+                host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut made)
+            };
+            println!("{format:?}: {result:?}");
+            assert!(result.is_ok() && made.is_some(), "{format:?}");
+            let texture = made.unwrap();
+            assert!(crate::host::in_pc_memory(&texture));
+            // A list that uploads into it: a transition and a copy close; with the aliasing barrier a block's
+            // texture gets, the device refuses it.
+            let record = |aliasing: bool| -> windows::core::Result<()> {
+                // SAFETY: plain creation and recording of a list of ours.
+                unsafe {
+                    let allocator: ID3D12CommandAllocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                    let list: ID3D12GraphicsCommandList = host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                    if aliasing {
+                        list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+                            Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+                            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                Aliasing: std::mem::ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
+                                    pResourceBefore: std::mem::ManuallyDrop::new(None),
+                                    pResourceAfter: std::mem::transmute_copy(&texture),
+                                }),
+                            },
+                        }]);
+                    }
+                    list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+                        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                            Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                                pResource: std::mem::transmute_copy(&texture),
+                                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                StateBefore: D3D12_RESOURCE_STATE_COPY_DEST,
+                                StateAfter: D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                            }),
+                        },
+                    }]);
+                    list.Close()
+                }
+            };
+            let without = record(false);
+            let with = record(true);
+            println!("  list without aliasing: {without:?}, with it: {with:?}");
+            assert!(without.is_ok(), "{format:?}");
+        }
+    }
+
     #[test]
     fn pieces_never_overlap_and_rest_before_they_are_used_again() {
         let mut pool: Pool<u32> = Pool::new(SPARE);
