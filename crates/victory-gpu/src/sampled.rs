@@ -206,8 +206,11 @@ fn take(m: &Marks, frame: u64) {
         tracing::info!(
             "texture slots shaders sampled (VICTORY_SAMPLED_MARKS=1): {sweep} marked over the last {PARTS} frames; \
              slot eviction's last pass: of {blocked} textures shown by a slot shaders pick by index, \
-             {cold} were marked by no shader within its idle time ({} MB){}",
+             {cold} were marked by no shader within its idle time ({} MB); moved to the PC's memory since the start:              {} textures ({} MB), {} given up{}",
             bytes >> 20,
+            crate::resource::MOVED[0].load(Relaxed),
+            crate::resource::MOVED[1].load(Relaxed) >> 20,
+            crate::resource::MOVED[2].load(Relaxed),
             if evict_on() {
                 format!(
                     "; let go with them (VICTORY_SAMPLED_EVICT=1), since the start: {noted} slots picked by index put back to null, \

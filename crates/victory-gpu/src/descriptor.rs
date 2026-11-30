@@ -1602,7 +1602,7 @@ pub(crate) fn evictable_slots(
     raws: &std::collections::HashMap<usize, usize>,
     frame: u64,
     cutoff: u64,
-) -> (std::collections::HashMap<usize, Vec<(usize, u32, bool)>>, u64, u64, Vec<usize>) {
+) -> (std::collections::HashMap<usize, Vec<(usize, u32, bool)>>, u64, u64, Vec<(usize, Vec<(usize, u32)>)>) {
     let set: std::collections::HashSet<usize> = raws.keys().copied().collect();
     let mut by_texture: std::collections::HashMap<usize, Vec<(usize, u32, bool)>> = std::collections::HashMap::new();
     let mut blocked = std::collections::HashSet::new();
@@ -1610,6 +1610,8 @@ pub(crate) fn evictable_slots(
     let mut other = std::collections::HashSet::new();
     let mut seen = std::collections::HashSet::new();
     let mut sampled = std::collections::HashSet::new();
+    // Every slot showing each texture, for a cold one moved to the PC's memory (`crate::resource::demote`).
+    let mut every: std::collections::HashMap<usize, Vec<(usize, u32)>> = std::collections::HashMap::new();
     {
         // (The heaps stay while the lock is held: `mirror`.)
         let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
@@ -1619,6 +1621,7 @@ pub(crate) fn evictable_slots(
                 continue;
             };
             for (index, raw, ok, lately, indexed) in host.slots_showing(&set, frame, cutoff) {
+                every.entry(raw).or_default().push((at, index));
                 if lately {
                     seen.insert(raw);
                 }
@@ -1641,7 +1644,7 @@ pub(crate) fn evictable_slots(
     let cold = blocked
         .iter()
         .filter(|raw| !sampled.contains(raw) && !seen.contains(raw))
-        .filter_map(|raw| raws.get(raw).copied())
+        .filter_map(|raw| Some((*raws.get(raw)?, every.remove(raw).unwrap_or_default())))
         .collect();
     let trusted = crate::sampled::evict_on();
     by_texture.retain(|raw, _| {
@@ -1687,6 +1690,30 @@ pub(crate) fn evict_slots(resource: usize, slots: &[(usize, u32, bool)]) -> u64 
         }
     }
     n
+}
+
+/// The slots of title texture `resource` (heap, index) are made again before the next submission
+/// ([`make_waiting`], once [`texture_made`] says so), not put to null first: its host copy was
+/// moved and holds the same bytes (`crate::resource::demote`).
+#[cfg(windows)]
+pub(crate) fn rewait(resource: usize, slots: &[(usize, u32)]) {
+    for &(at, index) in slots {
+        // (The heap stays while the lock is held: `mirror`.)
+        let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+        if !heaps.iter().any(|&(_, _, h)| h == at) {
+            continue;
+        }
+        // SAFETY: a registered heap, live while the lock is held.
+        let Some(handle) = unsafe { &*(at as *const Heap) }.handle(index) else {
+            continue;
+        };
+        drop(heaps);
+        let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        let handles = waiting.entry(resource).or_default();
+        if !handles.contains(&handle) {
+            handles.push(handle);
+        }
+    }
 }
 
 /// Slot `index` of heap `at`, picked by index and put back to null by slot

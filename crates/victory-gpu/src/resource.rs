@@ -1897,11 +1897,13 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
 /// Past the line, whether new textures still go into the free ranges of the texture blocks there are: the pool
 /// fills those before it makes a block, so the card's use does not grow. In a 49-minute run 1.1 GB of the blocks
 /// was free while textures waited in 92 % of the samples (2026-11-29, RTX 4060 Ti: faces, cars and clothes
-/// without their textures). Only while that much is free and the card has a block's room under its budget.
+/// without their textures). Only while that much is free and the card has 512 MiB under its budget: the pool
+/// still makes a block when a texture fits no range, and with a block's room alone (64 MiB) a new area's render
+/// targets took the card to 7,095 MB of a 6,989 MB budget, grounds and beards black (2026-11-30, 58 minutes).
 #[cfg(any(windows, test))]
 fn holes_take_it(budget: u64, used: u64, free: u64) -> bool {
-    const BLOCK: u64 = 64 << 20;
-    free >= 256 << 20 && used + BLOCK < budget
+    const LEFT: u64 = 512 << 20;
+    free >= 256 << 20 && used + LEFT < budget
 }
 
 /// [`holes_take_it`] (`VICTORY_TEXTURE_HOLES=0`: the line alone, as before).
@@ -2663,12 +2665,19 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64) {
     SLOT_STATE[3].store(raws.len() as u64, Relaxed);
     SLOT_STATE[2].store(blocked, Relaxed);
     SLOT_STATE[1].store(kept, Relaxed);
+    let cold: std::collections::HashMap<usize, Vec<(usize, u32)>> = cold.into_iter().collect();
     {
-        let cold: std::collections::HashSet<usize> = cold.into_iter().collect();
-        let bytes: u64 = copies.iter().filter(|c| cold.contains(&c.0)).map(|c| c.2).sum();
+        let bytes: u64 = copies.iter().filter(|c| cold.contains_key(&c.0)).map(|c| c.2).sum();
         crate::sampled::COLD[0].store(blocked, Relaxed);
         crate::sampled::COLD[1].store(cold.len() as u64, Relaxed);
         crate::sampled::COLD[2].store(bytes, Relaxed);
+    }
+    // What the cold textures moved to the PC's memory free on the card is not let go below.
+    DEMOTING.store(1, Relaxed);
+    let need = need.saturating_sub(demote(video, &copies, cold));
+    DEMOTING.store(0, Relaxed);
+    if need == 0 {
+        return;
     }
     copies.retain(|&(at, ..)| slots.contains_key(&at));
     let (mut n, mut bytes) = (0u64, 0u64);
@@ -3055,14 +3064,28 @@ fn host_texture_as(
         }
         value
     });
-    let heap = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
+    // A texture the title fills, made while the card has no room ([`spilling`]): in the PC's memory the card reads.
+    let spill = SPILL.with(std::cell::Cell::get)
+        && !reserved
+        && fills(desc)
+        && d.sample_count <= 1
+        && clear_value.is_none()
+        && d.flags & (TARGET | UNORDERED) == 0;
+    let heap = if spill {
+        D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_CUSTOM,
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+            ..Default::default()
+        }
+    } else {
+        D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
     };
     // A texture the title fills, whose every subresource is uploaded before
     // anything reads it: cut from a block (what the piece held before shows
     // in no texel).
-    if fills(desc)
+    if !spill
+        && fills(desc)
         && d.sample_count <= 1
         && clear_value.is_none()
         && texture_layout(desc).is_some_and(|t| !t.planes[0].layout.desc.swizzle.xor())
@@ -3126,11 +3149,284 @@ fn host_texture_as(
         texture = None;
     }
     if let Some(t) = &texture {
+        if spill {
+            SPILLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         crate::host::name(t, || {
-            format!("texture {}x{} f{} flags {:#x}", d.width, d.height, d.format, d.flags)
+            format!("texture {}x{} f{} flags {:#x}{}", d.width, d.height, d.format, d.flags, if spill { " (in the PC's memory)" } else { "" })
         });
     }
     texture
+}
+
+thread_local! {
+    /// [`spilling`]: textures this thread makes now go to the PC's memory.
+    static SPILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Host textures made in the PC's memory since the start ([`spilling`]).
+pub(crate) static SPILLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Runs `f` with the textures the title fills that it makes going to the PC's memory the card reads (if `on`).
+///
+/// With the card at its line a new texture was not made at all: its slot waited, every four seconds again, for as
+/// long as the card stayed full, which was 92 % of a 33-minute run (2026-11-30, RTX 4060 Ti 8 GB: a bought beer
+/// pack without its texture for good, faces without their detail, while 11,000 of 12,800 textures on the card were
+/// read by no shader). PC ports stream a lower level or a slower copy rather than show nothing; a copy in the PC's
+/// memory is the whole texture, read across the bus.
+#[cfg(windows)]
+pub(crate) fn spilling<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let was = SPILL.with(|s| s.replace(on));
+    let out = f();
+    SPILL.with(|s| s.set(was));
+    out
+}
+
+/// Whether a texture that finds no room on the card goes to the PC's memory ([`spilling`]): while the PC's memory
+/// shared with the card is under seven tenths of its budget (`VICTORY_TEXTURE_SPILL=0`: it waits, as before).
+#[cfg(windows)]
+pub(crate) fn spill_now(memory: Option<[u64; 4]>) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SPILL").is_none_or(|v| v != "0"))
+        && memory.is_some_and(|[_, _, shared_budget, shared_used]| spill_room(shared_budget, shared_used))
+}
+
+/// [`spill_now`]'s line on the PC's memory shared with the card.
+#[cfg(any(windows, test))]
+fn spill_room(shared_budget: u64, shared_used: u64) -> bool {
+    u128::from(shared_used) * 10 < u128::from(shared_budget) * 7
+}
+
+/// A cold texture on its way to the PC's memory ([`demote`]): the title texture, its host copy on the card,
+/// and the slots that show it.
+#[cfg(windows)]
+type Move = (usize, std::sync::Arc<HostTexture>, Vec<(usize, u32)>);
+
+/// [`demote`]'s textures waiting for their copy in the PC's memory, which the `victory-demote` thread makes
+/// ([`demote_thread`]).
+#[cfg(windows)]
+static MOVES: std::sync::Mutex<Vec<Move>> = std::sync::Mutex::new(Vec::new());
+
+/// Those whose copy is made, given it at the next submissions ([`take_moves`]).
+#[cfg(windows)]
+static READY: std::sync::Mutex<Vec<(Move, windows::Win32::Graphics::Direct3D12::ID3D12Resource)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// What moving cold textures is doing now, for [`demote_thread`]'s note when submissions stand still: 0 nothing,
+/// 1 slot eviction's pass, 2 giving textures their new copy, 3 queueing their slots, 4 making a copy.
+#[cfg(windows)]
+pub(crate) static DEMOTING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Since the start: cold textures moved to the PC's memory, their bytes, and those given up (used meanwhile, or
+/// the PC's copy not made).
+#[cfg(windows)]
+pub(crate) static MOVED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Most bytes moved at one submission: a copy across the bus costs the card about a millisecond per 10 MB.
+#[cfg(windows)]
+const MOVE_BYTES: u64 = 32 << 20;
+
+/// Most bytes [`demote`] queues at one pass (one a second at most).
+#[cfg(windows)]
+const DEMOTE_BYTES: u64 = 256 << 20;
+
+/// With the card over slot eviction's line: queues the cold textures (`cold`: of `copies`, those whose slots
+/// shaders pick by index and that no shader read within the idle time, with every slot that shows them) still on
+/// the card to move to the PC's memory, oldest first, up to [`DEMOTE_BYTES`]. Returns the bytes queued (or still
+/// being moved).
+///
+/// Slot eviction may not take such a texture (a slot picked by index is not made again by a draw), and letting it
+/// go anyway with its slots put to null (`VICTORY_SAMPLED_EVICT=1`) flashed and ended two runs. On the RTX 4060
+/// Ti 8 GB they were 16,000 textures, 1.6 GB of the card, on 30/11/2026, while new textures found no room. Moved,
+/// a texture keeps its bytes and its slots: the card reads it across the bus if a shader asks for it again.
+/// `VICTORY_TEXTURE_DEMOTE=0`: not.
+///
+/// shortcut: a moved texture stays in the PC's memory until the title releases it or the sweep lets it go; bring
+/// back the ones shaders read again if that shows as slow frames.
+#[cfg(windows)]
+fn demote(video: Option<[u64; 4]>, copies: &[(usize, u64, u64)], mut cold: std::collections::HashMap<usize, Vec<(usize, u32)>>) -> u64 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_DEMOTE").is_none_or(|v| v != "0")) || !spill_now(video) {
+        return 0;
+    }
+    static THREAD: std::sync::Once = std::sync::Once::new();
+    THREAD.call_once(|| {
+        let _ = std::thread::Builder::new().name("victory-demote".into()).spawn(demote_thread);
+    });
+    // The last pass's are still being moved.
+    let ready: u64 = READY.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(m, _)| m.1.bytes).sum();
+    let mut moves = MOVES.lock().unwrap_or_else(|e| e.into_inner());
+    if ready > 0 || !moves.is_empty() {
+        return ready + moves.iter().map(|m| m.1.bytes).sum::<u64>();
+    }
+    let mut found: Vec<(usize, u64)> = copies.iter().filter(|c| cold.contains_key(&c.0)).map(|c| (c.0, c.1)).collect();
+    found.sort_by_key(|&(_, used)| used);
+    let mut bytes = 0;
+    for (at, _) in found {
+        // SAFETY: a texture of the table, which the caller holds.
+        let r = unsafe { &*(at as *const Resource) };
+        let made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((host, None)) = made.as_ref() else {
+            continue;
+        };
+        if host.tiled.is_some()
+            || !host.filled
+            || host.grown.load(std::sync::atomic::Ordering::Relaxed)
+            || crate::host::in_pc_memory(&host.texture)
+        {
+            continue;
+        }
+        bytes += host.bytes;
+        moves.push((at, host.clone(), cold.remove(&at).unwrap_or_default()));
+        if bytes >= DEMOTE_BYTES {
+            break;
+        }
+    }
+    bytes
+}
+
+/// The `victory-demote` thread: makes the copies in the PC's memory of [`demote`]'s textures, one at a time and
+/// holding no lock (making one, made resident, takes from 0.1 to some milliseconds; 141,844 of them made in the
+/// submitting thread made frames slow, 30/11/2026). Also says, once, when no submission began for five seconds,
+/// and what moving textures was doing then: the title ended itself three times after 30 s without frames.
+#[cfg(windows)]
+fn demote_thread() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (mut last, mut since, mut said) = (0, std::time::Instant::now(), false);
+    loop {
+        let (started, finished) = crate::host::submissions();
+        if started != last {
+            (last, since, said) = (started, std::time::Instant::now(), false);
+        } else if !said && since.elapsed().as_secs() >= 5 {
+            said = true;
+            tracing::warn!(
+                started,
+                finished,
+                demoting = DEMOTING.load(Relaxed),
+                waiting = MOVES.lock().unwrap_or_else(|e| e.into_inner()).len(),
+                ready = READY.lock().unwrap_or_else(|e| e.into_inner()).len(),
+                "no submission began for 5 s (demoting: 0 nothing, 1 slot eviction, 2 giving copies, 3 slots, 4 making a copy)"
+            );
+        }
+        let next = MOVES.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let Some(m) = next else {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
+        };
+        DEMOTING.store(4, Relaxed);
+        let made = crate::host::host().and_then(|host| pc_copy_of(&host.device, &m.1.texture));
+        DEMOTING.store(0, Relaxed);
+        match made {
+            Some(texture) => READY.lock().unwrap_or_else(|e| e.into_inner()).push((m, texture)),
+            None => {
+                MOVED[2].fetch_add(1, Relaxed);
+            }
+        }
+    }
+}
+
+/// For the submission about to be recorded: gives the next of [`demote`]'s textures whose copy is made
+/// ([`demote_thread`]) that copy in the PC's memory, up to [`MOVE_BYTES`]. Their slots are made again before the
+/// submission runs (`crate::descriptor::make_waiting`); the bytes are copied on the card ahead of the submission's
+/// first list (pairs of old and new copy, for `HostList::prelude`). A texture any list holds now is given up: a
+/// list might write it after the copy. The caller retires the old copies once the copies are recorded.
+#[cfg(windows)]
+pub(crate) fn take_moves() -> Vec<(std::sync::Arc<HostTexture>, std::sync::Arc<HostTexture>)> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let taken: Vec<(Move, windows::Win32::Graphics::Direct3D12::ID3D12Resource)> = {
+        let mut ready = READY.lock().unwrap_or_else(|e| e.into_inner());
+        let mut bytes = 0;
+        let n = ready
+            .iter()
+            .take_while(|(m, _)| {
+                let more = bytes < MOVE_BYTES;
+                bytes += m.1.bytes;
+                more
+            })
+            .count();
+        ready.drain(..n).collect()
+    };
+    if taken.is_empty() {
+        return Vec::new();
+    }
+    DEMOTING.store(2, Relaxed);
+    // Held to the end: a texture leaves the table before it is freed (`Drop for Resource`).
+    let all = textures();
+    let mut out = Vec::new();
+    for ((at, old, slots), texture) in taken {
+        if !all.contains(&at) {
+            MOVED[2].fetch_add(1, Relaxed);
+            continue;
+        }
+        // SAFETY: in the table, which is held.
+        let r = unsafe { &*(at as *const Resource) };
+        let new = {
+            let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+            // Its host copy still, and held by nothing but its texture and this move.
+            let still = made.as_ref().is_some_and(|(host, twin)| twin.is_none() && std::sync::Arc::ptr_eq(host, &old))
+                && std::sync::Arc::strong_count(&old) == 2;
+            if !still {
+                MOVED[2].fetch_add(1, Relaxed);
+                continue;
+            }
+            const COPY_DEST: u32 = 0x400;
+            let mut new = HostTexture::new(texture, COPY_DEST);
+            // The same bytes: what was uploaded into it, and its staging, still hold.
+            new.filled = old.filled;
+            new.base = old.base;
+            new.serial = old.serial;
+            new.holds = old.holds.clone();
+            new.ahead.store(old.ahead.load(Relaxed), Relaxed);
+            KINDS[0].fetch_add(1, Relaxed);
+            KINDS[1].fetch_add(new.bytes, Relaxed);
+            let new = std::sync::Arc::new(new);
+            *made = Some((new.clone(), None));
+            new
+        };
+        DEMOTING.store(3, Relaxed);
+        crate::descriptor::rewait(at, &slots);
+        crate::descriptor::texture_made(at);
+        DEMOTING.store(2, Relaxed);
+        MOVED[0].fetch_add(1, Relaxed);
+        MOVED[1].fetch_add(old.bytes, Relaxed);
+        out.push((old, new));
+    }
+    drop(all);
+    DEMOTING.store(0, Relaxed);
+    out
+}
+
+/// A texture like `card`, in the PC's memory the card reads, to be copied into (copy destination state).
+#[cfg(windows)]
+fn pc_copy_of(
+    device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
+    card: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    let heap = D3D12_HEAP_PROPERTIES {
+        Type: D3D12_HEAP_TYPE_CUSTOM,
+        CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE,
+        MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+        ..Default::default()
+    };
+    // SAFETY: a live texture; the description is its own.
+    let mut desc = unsafe { card.GetDesc() };
+    desc.Alignment = 0;
+    let mut texture: Option<ID3D12Resource> = None;
+    // SAFETY: as above; the out pointer is ours.
+    let made = unsafe {
+        device.CreateCommittedResource(&heap, crate::host::not_resident(), &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut texture)
+    };
+    if let Err(e) = made {
+        crate::residency::allocation_error(&e);
+        return None;
+    }
+    let texture = texture?;
+    if crate::host::resident(device, &texture).and_then(|()| crate::host::mapped(device)).is_err() {
+        return None;
+    }
+    crate::host::name(&texture, || format!("texture {}x{} f{} (moved to the PC's memory)", desc.Width, desc.Height, desc.Format.0));
+    Some(texture)
 }
 
 /// The host copy of title texture `this` if it is made and was made
@@ -3905,14 +4201,95 @@ pub(crate) fn test_buffer(width: u64) -> This {
 
 #[cfg(test)]
 mod tests {
+    /// A cold texture moved to the PC's memory (`take_moves`): the copy made like a card texture takes its bytes on
+    /// the card, and the device stays well
+    /// (`cargo test --release -p victory-gpu --lib cold_texture_moves -- --ignored --nocapture`).
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn cold_texture_moves_to_the_pcs_memory() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        use windows::core::Interface;
+        let Some(host) = crate::host::host() else { return };
+        let device = &host.device;
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: 1024,
+            Height: 1024,
+            DepthOrArraySize: 1,
+            MipLevels: 11,
+            Format: DXGI_FORMAT_BC7_UNORM_SRGB,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let card_heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        let mut card: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation.
+        unsafe { device.CreateCommittedResource(&card_heap, D3D12_HEAP_FLAG_NONE, &desc, read, None, &mut card) }.unwrap();
+        let card = card.unwrap();
+        let pc = super::pc_copy_of(device, &card).expect("a copy in the PC's memory");
+        assert!(crate::host::in_pc_memory(&pc) && !crate::host::in_pc_memory(&card));
+        let transition = |r: &ID3D12Resource, before, after| D3D12_RESOURCE_BARRIER {
+            Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                    // SAFETY: a borrowed reference for the barrier's recording.
+                    pResource: unsafe { std::mem::transmute_copy(r) },
+                    Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                    StateBefore: before,
+                    StateAfter: after,
+                }),
+            },
+        };
+        // SAFETY: lists, a queue and a fence of ours; the textures live to the end.
+        unsafe {
+            let queue: ID3D12CommandQueue =
+                device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).unwrap();
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+            // As `HostList::prelude` records a move.
+            list.ResourceBarrier(&[transition(&card, read, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+            list.CopyResource(&pc, &card);
+            list.ResourceBarrier(&[
+                transition(&card, D3D12_RESOURCE_STATE_COPY_SOURCE, read),
+                transition(&pc, D3D12_RESOURCE_STATE_COPY_DEST, read),
+            ]);
+            list.Close().unwrap();
+            queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            queue.Signal(&fence, 1).unwrap();
+            let started = std::time::Instant::now();
+            while fence.GetCompletedValue() < 1 && started.elapsed().as_secs() < 5 {
+                std::thread::yield_now();
+            }
+            assert_eq!(fence.GetCompletedValue(), 1, "the copy ran");
+            device.GetDeviceRemovedReason().unwrap();
+        }
+        println!("copied {} MB to the PC's memory", super::host_bytes(&pc) >> 20);
+    }
+
+    /// Textures go to the PC's memory only while it is under seven tenths of its budget.
+    #[test]
+    fn textures_spill_only_with_room_in_the_pcs_memory() {
+        const MIB: u64 = 1 << 20;
+        // The 33-minute run: 15,570 MB of budget, 5,300-6,800 MB in use.
+        assert!(super::spill_room(15_570 * MIB, 6_800 * MIB));
+        assert!(!super::spill_room(15_570 * MIB, 11_000 * MIB));
+        assert!(!super::spill_room(0, 0));
+    }
+
     /// Free ranges take textures past the line only while there are enough of them and the card has room.
     #[test]
     fn holes_take_textures_only_with_room_on_the_card() {
         const MIB: u64 = 1 << 20;
-        // The run that waited: 6,890 MB of 7,070 in use, 1,100 MB free in the blocks.
-        assert!(super::holes_take_it(7_070 * MIB, 6_890 * MIB, 1_100 * MIB));
+        // The run that waited: 6,890 MB of 7,070 in use, 1,100 MB free in the blocks; too close to the budget now.
+        assert!(!super::holes_take_it(7_070 * MIB, 6_890 * MIB, 1_100 * MIB));
         assert!(!super::holes_take_it(7_070 * MIB, 6_890 * MIB, 200 * MIB), "few free ranges");
-        assert!(!super::holes_take_it(7_070 * MIB, 7_020 * MIB, 1_100 * MIB), "no block's room under the budget");
+        assert!(!super::holes_take_it(7_070 * MIB, 6_600 * MIB, 1_100 * MIB), "under 512 MiB of room on the card");
+        assert!(super::holes_take_it(6_989 * MIB, 6_380 * MIB, 1_490 * MIB), "the long run before its new area");
     }
 
     use super::*;

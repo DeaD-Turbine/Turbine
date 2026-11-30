@@ -853,6 +853,9 @@ pub(crate) static HEAP_TEXTURES_RECHECKED: [AtomicU64; 2] = [AtomicU64::new(0), 
 /// new ones, since the start.
 pub(crate) static HEAP_TEXTURES_REUPLOADED_FULL: AtomicU64 = AtomicU64::new(0);
 
+/// Textures made in the PC's memory because the card had no room (`resource::spilling`), since the start.
+pub(crate) static HEAP_TEXTURES_SPILLED: AtomicU64 = AtomicU64::new(0);
+
 /// Whether a pass over the textures picked by index on a full card holds
 /// back the slots that need a new host copy (`VICTORY_FULL_CARD_PASS=0`:
 /// no, as before: they stay due, each pass looks at the same ones again
@@ -3455,10 +3458,13 @@ impl State {
             // had its colour only in the launches that entered the world
             // under the line. `VICTORY_REUPLOAD_WHEN_FULL=0`: refused, as
             // before.
+            let mut spill = false;
             if !room {
                 let has_its_texture = reupload_when_full()
                     && rest(1, || heap.handle(index).is_some_and(|handle| host.texture_slot_made_from(index, handle)));
-                if !has_its_texture {
+                // No room on the card: made in the PC's memory rather than not at all (`resource::spilling`).
+                spill = !has_its_texture && crate::resource::spill_now(memory);
+                if !has_its_texture && !spill {
                     refused += 1;
                     outcome(slot_outcome::HELD);
                     if full_card_pass() {
@@ -3474,8 +3480,16 @@ impl State {
                     }
                     continue;
                 }
-                let n = HEAP_TEXTURES_REUPLOADED_FULL.fetch_add(1, Ordering::Relaxed) + 1;
-                if n == 1 || n.is_multiple_of(500) {
+                let n = if spill {
+                    let n = HEAP_TEXTURES_SPILLED.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n == 1 || n.is_multiple_of(500) {
+                        tracing::info!(so_far = n, slot = index, "the card has no room: a texture made in the PC's memory");
+                    }
+                    0
+                } else {
+                    HEAP_TEXTURES_REUPLOADED_FULL.fetch_add(1, Ordering::Relaxed) + 1
+                };
+                if n == 1 || n > 0 && n.is_multiple_of(500) {
                     tracing::info!(
                         so_far = n,
                         slot = index,
@@ -3543,7 +3557,7 @@ impl State {
                     continue;
                 }
             };
-            let texture = timed(5, || crate::resource::host_resource(resource));
+            let texture = timed(5, || crate::resource::spilling(spill, || crate::resource::host_resource(resource)));
             if crate::residency::upload_refused() {
                 served = false;
                 break;
