@@ -191,6 +191,46 @@ fn waited<T>(_: usize, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Waits for the guards' lock by the line that asked and the thread's name: waits, nanoseconds.
+#[cfg(feature = "diagnostics")]
+static GUARD_WAITS: Mutex<Vec<((u32, String), [u64; 2])>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "diagnostics")]
+fn guard_waited(at: &std::panic::Location<'static>, ns: u64) {
+    let name = std::thread::current().name().unwrap_or("?").to_string();
+    let key = (at.line(), name);
+    let mut all = GUARD_WAITS.lock().unwrap_or_else(|e| e.into_inner());
+    match all.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, v)) => {
+            v[0] += 1;
+            v[1] += ns;
+        }
+        None => all.push((key, [1, ns])),
+    }
+}
+
+/// [`GUARD_WAITS`], taken, the longest first, per frame.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn guard_waits(frames: f64) -> String {
+    let mut all = std::mem::take(&mut *GUARD_WAITS.lock().unwrap_or_else(|e| e.into_inner()));
+    // (Threads of a pool by the pool's name: digits at the end left out.)
+    let mut merged: Vec<((u32, String), [u64; 2])> = Vec::new();
+    for ((line, name), v) in all.drain(..) {
+        let key = (line, name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').to_string());
+        match merged.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, w)) => (w[0], w[1]) = (w[0] + v[0], w[1] + v[1]),
+            None => merged.push((key, v)),
+        }
+    }
+    merged.sort_by_key(|(_, v)| std::cmp::Reverse(v[1]));
+    let parts: Vec<String> = merged
+        .iter()
+        .take(10)
+        .map(|((line, name), v)| format!("watch.rs:{line} on {name} {:.0} {:.2} ms", v[0] as f64 / frames, v[1] as f64 / 1e6 / frames))
+        .collect();
+    parts.join("; ")
+}
+
 /// [`WAITS`], taken, for the log: per frame.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn lock_waits(frames: f64) -> String {
@@ -1791,12 +1831,20 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
 
 /// The guards' lock, with what faults opened without it settled first
 /// ([`settle`]).
+#[track_caller]
 fn guards() -> std::sync::MutexGuard<'static, Guards> {
     let mut g = match GUARDS.try_lock() {
         Ok(g) => g,
         // (Held by this, whoever panicked with it: not to be asked for again.)
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner())),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            #[cfg(feature = "diagnostics")]
+            let (at, began) = (std::panic::Location::caller(), std::time::Instant::now());
+            let g = waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner()));
+            #[cfg(feature = "diagnostics")]
+            guard_waited(at, began.elapsed().as_nanos() as u64);
+            g
+        }
     };
     settle(&mut g);
     g

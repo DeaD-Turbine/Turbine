@@ -28,7 +28,7 @@ pub const GROUPS: &[Group] = &[
     Group { name: "IMAGEM", items: &[
         Item { var: "VICTORY_MENU_DLSS", label: "DLSS", help: "Reconstrução da NVIDIA no lugar do FSR do jogo. Vale no próximo início.",
                values: &[("quality", "QUALIDADE"), ("balanced", "EQUILIBRADO"), ("performance", "DESEMPENHO"), ("dlaa", "DLAA (NATIVO)"), ("off", "DESLIGADO")] },
-        Item { var: "VICTORY_MENU_FRAMEGEN", label: "GERAÇÃO DE QUADROS", help: "RTX 40: até 2x · RTX 50: até 6x (o motor usa o que a placa aceita).",
+        Item { var: "VICTORY_MENU_FRAMEGEN", label: "GERAÇÃO DE QUADROS", help: "RTX 40: 2x, ou mais com o MFG Unlocker na pasta mfg-unlocker dos dados · RTX 50: até 6x.",
                values: &[("2", "2X"), ("3", "3X"), ("4", "4X"), ("5", "5X"), ("6", "6X (MÁXIMO)"), ("0", "DESLIGADA")] },
         Item { var: "VICTORY_DLSS_PRESET", label: "MODELO DO DLSS", help: "Qual rede do DLSS usar.",
                values: &[("", "PADRÃO"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")] },
@@ -56,7 +56,8 @@ pub const GROUPS: &[Group] = &[
                values: &[("1.5", "1.5"), ("1", "1"), ("2", "2"), ("", "SEM LIMITE")] },
         Item { var: "VICTORY_BVH_BUILDER", label: "RAY TRACING (LENTO, COM FALHAS)", help: "", values: OFF_ON },
         Item { var: "VICTORY_WATER_LIGHT", label: "LUZ NA ÁGUA", help: "Ligada, a água pode ficar verde com blocos escuros.",
-               values: &[("", "DESLIGADA"), ("1", "LIGADA")] },
+               // O motor liga sem a chave e desliga com 0 (`pipeline/make.rs`), como o F1 do jogo.
+               values: &[("0", "DESLIGADA"), ("", "LIGADA")] },
         Item { var: "VICTORY_LEAVE_OUT", label: "DISTORÇÃO DE CALOR E DESFRAGMENTAÇÃO", help: "Deixadas de fora o jogo fica mais rápido.",
                values: &[("02384a60fda6f2d0,731a39171b568298", "DEIXADAS DE FORA"), ("", "RODAR (MAIS LENTO)")] },
         Item { var: "VICTORY_EARLY_DEPTH", label: "TESTE DE PROFUNDIDADE ANTECIPADO", help: "", values: ON_OFF },

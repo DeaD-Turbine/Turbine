@@ -29,6 +29,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"), ("VICTORY_AMBIENT", "0.8"), ("VICTORY_AMBIENT_AIR", "1.5"), ("VICTORY_AMBIENT_SPECULAR", "1"),
     ("VICTORY_EARLY_DEPTH", "1"), ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"), ("VICTORY_PIPELINE_BOOK", "1"),
     ("VICTORY_TEXTURE_ROOM_PERCENT", "86"), ("VICTORY_UPLOAD_LOW", "0"), ("VICTORY_LOG", "warn"),
+    // A trava de 14 fps com a geração de quadros é o modo de baixa latência do Reflex dormindo no Present (10-19 ms
+    // por quadro na RTX 4060 Ti); sem ele a geração segue (2x e 3x medidos). E o hash de texturas mais espaçado.
+    ("VICTORY_REFLEX", "0"), ("VICTORY_TEXTURE_RARE_HASH", "1"),
     // Do `victory play` novo do VIctory-NVIDIA (f4608f0): as passadas de textura do quadro juntas, as threads
     // ajudantes acordadas no começo de cada envio e acima da prioridade normal, e a pilha de memória (skornuta):
     // slots de textura sem uso devolvidos, alocadores velhos trocados, buffers pequenos dividindo a memória da placa.
@@ -53,6 +56,11 @@ fn warmup_mark(data_dir: &Path, engine: &Path) -> Option<std::path::PathBuf> {
     Some(data_dir.join("warmed").join(format!("{:016x}", h.finish())))
 }
 
+/// Onde o jogador põe o DLL do MFG Unlocker: `<dados>\mfg-unlocker\MFGUnlocker.dll`.
+fn mfg_dll(data_dir: &Path) -> std::path::PathBuf {
+    data_dir.join("mfg-unlocker").join("MFGUnlocker.dll")
+}
+
 /// Do arquivo de configurações nunca valem: o que baixa ou carrega coisa de terceiros (MFG Unlocker, FSR da AMD,
 /// SDKs), o que só o launcher decide (DLSS, geração de quadros, pastas) e as escolhas do menu (`MENU_*`), tratadas à parte.
 fn forbidden(var: &str) -> bool {
@@ -75,8 +83,25 @@ pub struct Plan {
 }
 
 /// As variáveis e o console desta partida.
+/// O arquivo de configurações de uma instalação nova: o que a RTX 4060 Ti 8 GB joga (DLSS desempenho, geração de
+/// quadros 3x pelo MFG Unlocker, Series S de 1080 para 1440).
+const STARTER: &[(&str, &str)] = &[
+    ("VICTORY_MENU_DLSS", "performance"), ("VICTORY_FULLSCREEN", "1"), ("VICTORY_MENU_FG_TYPE", "dlss"),
+    ("VICTORY_MENU_RES", "1080to1440"), ("VICTORY_MENU_CONSOLE", "series-s"), ("VICTORY_LOG", "info"),
+    ("VICTORY_TEXTURE_ROOM_PERCENT", "80"), ("VICTORY_AMBIENT", "0.5"), ("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1536"),
+    ("VICTORY_SAMPLED_MARKS", "1"), ("VICTORY_SAMPLED_EVICT", "0"), ("VICTORY_PRELOAD_JOBS", "28"),
+    ("VICTORY_TEXTURE_RARE_HASH", "1"), ("VICTORY_REFLEX", "0"), ("VICTORY_MFG_UNLOCKER", "1"), ("VICTORY_DLSS_PRESET", ""),
+    ("VICTORY_MENU_FRAMEGEN", "3"), ("VICTORY_AMBIENT_AIR", "1"), ("VICTORY_WATER_LIGHT", "0"),
+];
+
 pub fn plan(cfg: &Launcher) -> Plan {
-    let lines = settings::read(Path::new(&cfg.menu_file));
+    let menu = Path::new(&cfg.menu_file);
+    if !menu.exists() {
+        for (k, x) in STARTER {
+            let _ = settings::write(menu, k, x);
+        }
+    }
+    let lines = settings::read(menu);
     let get = |k: &str| settings::saved(&lines, k);
     let mut v: BTreeMap<String, String> = DEFAULTS.iter().map(|(k, x)| ((*k).to_owned(), (*x).to_owned())).collect();
     let set = |v: &mut BTreeMap<String, String>, k: &str, x: &str| drop(v.insert(k.to_owned(), x.to_owned()));
@@ -123,6 +148,7 @@ pub fn plan(cfg: &Launcher) -> Plan {
         }
     }
     // As chaves da camada que o arquivo tem, por cima dos padrões.
+    let mut mfg = false;
     for (k, x) in &lines {
         if k.starts_with("VICTORY_MENU_") {
             continue;
@@ -136,6 +162,23 @@ pub fn plan(cfg: &Launcher) -> Plan {
         if k == "VICTORY_TEXTURE_ROOM_PERCENT" {
             if x.parse::<u32>().is_ok_and(|p| (50..=97).contains(&p)) {
                 v.insert(k.clone(), x.clone());
+            }
+            continue;
+        }
+        // MFG Unlocker (o mod de github.com/dashdogy/MFG-Unlocker, que libera mais de 2x numa RTX 40): só o DLL
+        // que o jogador pôs na pasta de dados, nunca baixado nem ao lado do motor; o arquivo não escolhe o caminho.
+        if k == "VICTORY_MFG_UNLOCKER" {
+            if x == "1" && fg >= 2 {
+                let dll = mfg_dll(Path::new(&cfg.data_dir));
+                if dll.is_file() {
+                    set(&mut v, "VICTORY_MFG_UNLOCKER_DLL", &dll.to_string_lossy());
+                    mfg = true;
+                } else {
+                    notes.push(format!(
+                        "MFG Unlocker ligado, mas falta {}: baixe o MFGUnlocker-v1.7.2.zip em github.com/dashdogy/MFG-Unlocker/releases e ponha o MFGUnlocker.dll ali",
+                        dll.display()
+                    ));
+                }
             }
             continue;
         }
@@ -189,6 +232,7 @@ pub fn plan(cfg: &Launcher) -> Plan {
             match fg {
                 0 => "geração de quadros pronta (F1 liga)".to_owned(),
                 2 => "geração de quadros 2x".to_owned(),
+                n if mfg => format!("geração de quadros {n}x (MFG Unlocker)"),
                 n => format!("geração de quadros até {n}x (acima de 2x só na RTX 50)"),
             }
         ),

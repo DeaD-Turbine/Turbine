@@ -894,6 +894,27 @@ pub(crate) fn constant_slot(
     }
 }
 
+/// [`constant_slot`] for each of `slots` (title heap, slot, address, bytes), all of `buffer` at `base` on the card:
+/// the heaps' table is read once, and each heap looked for once.
+#[cfg(windows)]
+pub(crate) fn constant_slots(
+    buffer: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+    base: u64,
+    slots: impl Iterator<Item = (usize, u32, u64, u32)>,
+) {
+    let slots: Vec<_> = slots.collect();
+    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    for run in slots.chunk_by(|a, b| a.0 == b.0) {
+        let heap = run[0].0;
+        if heaps.iter().any(|&(_, _, h)| h == heap)
+            // SAFETY: registered heaps are live (removed when dropped, under the lock held here).
+            && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
+        {
+            host.constants_at(buffer, base, run.iter().map(|&(_, index, gpu, size)| (index, gpu, size)));
+        }
+    }
+}
+
 #[cfg(windows)]
 impl Drop for Heap {
     fn drop(&mut self) {
